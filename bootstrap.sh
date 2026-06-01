@@ -160,6 +160,9 @@ required_stage_scripts() {
     claude-code)
       printf '%s\n' 44-install-claude-code.sh
       ;;
+    reasonix)
+      printf '%s\n' 46-install-reasonix.sh
+      ;;
     full|""|menu)
       printf '%s\n' \
         00-check-termux.sh \
@@ -171,7 +174,8 @@ required_stage_scripts() {
         70-configure-entry-ubuntu.sh \
         40-install-opencode.sh \
         42-install-codex.sh \
-        44-install-claude-code.sh
+        44-install-claude-code.sh \
+        46-install-reasonix.sh
       ;;
     *)
       return 1
@@ -239,13 +243,14 @@ run_full_install() {
   run_stage 40-install-opencode.sh
   run_stage 42-install-codex.sh
   run_stage 44-install-claude-code.sh
+  run_stage 46-install-reasonix.sh
 }
 
 show_menu() {
   cat <<EOF
 OpenHouseAI Installer
 
-1. 完整安装 OpenCode、Codex、Claude Code
+1. 完整安装 OpenCode、Codex、Claude Code、Reasonix
 2. 只检查 Termux 环境
 3. 只准备 Termux 路径、配置和文档
 4. 只安装 Termux 基础包
@@ -256,7 +261,8 @@ OpenHouseAI Installer
 9. 只安装 OpenCode
 10. 只安装 Codex
 11. 只安装 Claude Code
-12. 退出
+12. 只安装 Reasonix
+13. 退出
 EOF
 }
 
@@ -309,6 +315,10 @@ main() {
       run_stage 44-install-claude-code.sh
       return
       ;;
+    reasonix)
+      run_stage 46-install-reasonix.sh
+      return
+      ;;
     ""|menu)
       ;;
     *)
@@ -332,7 +342,8 @@ main() {
       9) run_stage 40-install-opencode.sh ;;
       10) run_stage 42-install-codex.sh ;;
       11) run_stage 44-install-claude-code.sh ;;
-      12) exit 0 ;;
+      12) run_stage 46-install-reasonix.sh ;;
+      13) exit 0 ;;
       *) log "请输入 1 到 12。" ;;
     esac
   done

@@ -7,6 +7,7 @@
 - OpenCode
 - Codex CLI
 - Claude Code
+- Reasonix
 
 ## 命令
 
@@ -21,17 +22,18 @@ bash bootstrap.sh entry-ubuntu
 bash bootstrap.sh opencode
 bash bootstrap.sh codex
 bash bootstrap.sh claude-code
+bash bootstrap.sh reasonix
 ```
 
 `full` 按产品顺序执行：
 
 ```text
-check -> prepare -> ubuntu -> sync-docs -> ubuntu-packages -> entry-ubuntu -> opencode -> codex -> claude-code
+check -> prepare -> ubuntu -> sync-docs -> ubuntu-packages -> entry-ubuntu -> opencode -> codex -> claude-code -> reasonix
 ```
 
 ## 范围
 
-本仓库不安装上述范围之外的运行时服务或产品组件。Node.js 不作为单独可见阶段，Codex 和 Claude Code 阶段会在内部检测并按需安装。
+本仓库不安装上述范围之外的运行时服务或产品组件。Node.js 不作为单独可见阶段，Codex、Claude Code 和 Reasonix 阶段会在内部检测并按需安装。
 
 ## 维护清单
 

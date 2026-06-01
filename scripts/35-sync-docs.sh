@@ -82,11 +82,11 @@ cat > "$OFFICIAL_DOC_DIR/START_HERE.md" <<'EOF'
 OpenHouseAI 文档分为两部分：
 
 1. `ENVIRONMENT.md`：说明当前 Android、Termux、Ubuntu、路径和安装范围。
-2. `MODEL_API_SETUP.md`：说明 Codex 和 Claude Code 如何登录，或如何配置大模型 API。
+2. `MODEL_API_SETUP.md`：说明 Codex、Claude Code 和 Reasonix 如何登录，或如何配置大模型 API。
 
 建议顺序：
 - 先读 `ENVIRONMENT.md`，确认当前运行在哪里。
-- 如果要使用 Codex 或 Claude Code，再读 `MODEL_API_SETUP.md`。
+- 如果要使用 Codex、Claude Code 或 Reasonix，再读 `MODEL_API_SETUP.md`。
 EOF
 
 cat > "$OFFICIAL_DOC_DIR/ENVIRONMENT.md" <<'EOF'
@@ -97,7 +97,7 @@ OpenHouseAI 运行在 Android 手机上，结构如下：
 - Android 是宿主系统。
 - Termux 提供终端环境和包管理。
 - Ubuntu 通过 `proot-distro` 安装在 Termux 内。
-- OpenCode、Codex CLI、Claude Code 安装在 Ubuntu 内。
+- OpenCode、Codex CLI、Claude Code、Reasonix 安装在 Ubuntu 内。
 
 ## 安装范围
 
@@ -107,8 +107,9 @@ OpenHouseAI 只负责安装和检测：
 - OpenCode
 - Codex CLI
 - Claude Code
+- Reasonix
 
-Node.js 不作为单独可见阶段。Codex 和 Claude Code 安装阶段会在内部检测并按需安装 Node.js。
+Node.js 不作为单独可见阶段。Codex、Claude Code 和 Reasonix 安装阶段会在内部检测并按需安装 Node.js。
 
 ## 阶段顺序
 
@@ -123,8 +124,9 @@ Node.js 不作为单独可见阶段。Codex 和 Claude Code 安装阶段会在�
 7. 安装 OpenCode。
 8. 安装 Codex CLI。
 9. 安装 Claude Code。
+10. 安装 Reasonix。
 
-默认进入 Ubuntu 必须在安装 OpenCode、Codex CLI 和 Claude Code 之前完成。
+默认进入 Ubuntu 必须在安装 OpenCode、Codex CLI、Claude Code 和 Reasonix 之前完成。
 
 Ubuntu rootfs 安装不会使用代理。安装脚本会先测试内置的 Ubuntu cloud image 镜像源，选择当前可达且较快的 rootfs URL，再执行 `proot-distro install -n ubuntu <rootfs-url>`。如需指定源，可在执行前设置 `OPENHOUSEAI_UBUNTU_ROOTFS_URL`。
 
@@ -154,9 +156,9 @@ Ubuntu 中如果存在以下短路径，优先使用短路径：
 EOF
 
 cat > "$OFFICIAL_DOC_DIR/MODEL_API_SETUP.md" <<'EOF'
-# Codex 和 Claude Code 登录/API 配置
+# Codex、Claude Code 和 Reasonix 登录/API 配置
 
-本文件说明安装完成后，如何让 Codex CLI 和 Claude Code 连接大模型服务。
+本文件说明安装完成后，如何让 Codex CLI、Claude Code 和 Reasonix 连接大模型服务。
 
 不要把 API key 写入 git 仓库、共享文档、APK 资源、日志或截图。优先使用工具自带登录流程，或只在本机 shell 配置环境变量。
 
@@ -298,6 +300,26 @@ https://platform.deepseek.com/api_keys
 
 如果还没有 API Key，先打开 DeepSeek 控制台，登录后创建 API Key。不要把 API Key 粘贴到聊天内容、日志、截图或仓库中。
 
+## Reasonix 使用 DeepSeek
+
+维护中心的“填写 DeepSeek Key 并配置”会写入：
+
+```text
+~/.reasonix/config.json
+```
+
+配置中的关键字段是：
+
+```json
+{
+  "lang": "zh-CN",
+  "apiKey": "你的 DeepSeek API Key",
+  "model": "deepseek-v4-pro"
+}
+```
+
+不要手动把真实 API Key 写进文档、截图或仓库。
+
 ## 配置检查
 
 重新打开 Termux 后会默认进入 Ubuntu。进入后检查：
@@ -305,8 +327,10 @@ https://platform.deepseek.com/api_keys
 ```bash
 command -v codex
 command -v claude
+command -v reasonix
 codex --version
 claude --version
+reasonix --version
 ```
 
 检查环境变量是否存在：
@@ -323,7 +347,7 @@ cat > "$OFFICIAL_DOC_DIR/README.md" <<'EOF'
 本目录只保留两类说明：
 
 1. 运行环境说明：见 `ENVIRONMENT.md`。
-2. Codex 和 Claude Code 的登录/API 配置：见 `MODEL_API_SETUP.md`。
+2. Codex、Claude Code 和 Reasonix 的登录/API 配置：见 `MODEL_API_SETUP.md`。
 EOF
 
 run_ubuntu_logged bash -lc 'set -euo pipefail; mkdir -p "$HOME/openhouseai-docs"; ln -sfn /data/data/com.termux/files/home/openhouseai-docs/official "$HOME/openhouseai-docs/official"; ln -sfn /data/data/com.termux/files/home/openhouseai-docs/agent-notes "$HOME/openhouseai-docs/agent-notes"; printf "%s\n" "$HOME/openhouseai-docs/official"'
