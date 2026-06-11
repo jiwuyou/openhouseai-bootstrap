@@ -2,7 +2,7 @@
 set -euo pipefail
 
 log() {
-  printf '[OpenHouseAI] %s\n' "$*"
+  printf '[SmallPhoneAI] %s\n' "$*"
 }
 
 run_logged() {
@@ -18,15 +18,15 @@ is_current_ubuntu() {
   [ -f /etc/os-release ] && grep -qi '^ID=ubuntu' /etc/os-release
 }
 
-detect_openhouseai_runtime() {
+detect_smallphoneai_runtime() {
   if is_current_ubuntu; then
     printf 'ubuntu'
     return 0
   fi
 
-  if [ -x "${PREFIX:-/data/data/com.termux/files/usr}/bin/openhouseai-env-probe" ]; then
-    "${PREFIX:-/data/data/com.termux/files/usr}/bin/openhouseai-env-probe" 2>/dev/null \
-      | awk -F= '$1=="OPENHOUSEAI_RUNTIME"{print $2; found=1} END{if(!found) exit 1}' \
+  if [ -x "${PREFIX:-/data/data/com.termux/files/usr}/bin/smallphoneai-env-probe" ]; then
+    "${PREFIX:-/data/data/com.termux/files/usr}/bin/smallphoneai-env-probe" 2>/dev/null \
+      | awk -F= '$1=="SMALLPHONEAI_RUNTIME"{print $2; found=1} END{if(!found) exit 1}' \
       && return 0
   fi
 
@@ -39,14 +39,14 @@ detect_openhouseai_runtime() {
 }
 
 run_environment_probe() {
-  local probe="${PREFIX:-/data/data/com.termux/files/usr}/bin/openhouseai-env-probe"
+  local probe="${PREFIX:-/data/data/com.termux/files/usr}/bin/smallphoneai-env-probe"
   if [ -x "$probe" ]; then
     log "正在执行环境探测命令：$probe"
     run_logged "$probe" || true
   else
     log "环境探测命令不存在，使用内置探测逻辑。"
   fi
-  log "当前运行环境：$(detect_openhouseai_runtime)"
+  log "当前运行环境：$(detect_smallphoneai_runtime)"
 }
 
 run_ubuntu_logged() {
@@ -68,8 +68,8 @@ log "正在 Ubuntu 内测速并选择 apt 镜像源。"
 run_ubuntu_logged bash -lc 'set -euo pipefail
 . /etc/os-release
 codename="${VERSION_CODENAME:-noble}"
-if [ -n "${OPENHOUSEAI_UBUNTU_APT_MIRROR:-}" ]; then
-  selected_mirror="$OPENHOUSEAI_UBUNTU_APT_MIRROR"
+if [ -n "${SMALLPHONEAI_UBUNTU_APT_MIRROR:-}" ]; then
+  selected_mirror="$SMALLPHONEAI_UBUNTU_APT_MIRROR"
   echo "使用指定 Ubuntu apt 镜像源：$selected_mirror"
 else
   selected_mirror=""
@@ -101,14 +101,14 @@ if [ -z "${selected_mirror:-}" ]; then
   exit 0
 fi
 echo "选择 Ubuntu apt 镜像源：$selected_mirror"
-mkdir -p /etc/apt/sources.list.d /etc/apt/openhouseai-backup
+mkdir -p /etc/apt/sources.list.d /etc/apt/smallphoneai-backup
 if [ -f /etc/apt/sources.list ]; then
-  mv /etc/apt/sources.list /etc/apt/openhouseai-backup/sources.list.bak 2>/dev/null || true
+  mv /etc/apt/sources.list /etc/apt/smallphoneai-backup/sources.list.bak 2>/dev/null || true
 fi
 if [ -f /etc/apt/sources.list.d/ubuntu.sources ]; then
-  mv /etc/apt/sources.list.d/ubuntu.sources /etc/apt/openhouseai-backup/ubuntu.sources.bak 2>/dev/null || true
+  mv /etc/apt/sources.list.d/ubuntu.sources /etc/apt/smallphoneai-backup/ubuntu.sources.bak 2>/dev/null || true
 fi
-cat > /etc/apt/sources.list.d/openhouseai-ubuntu.sources <<EOF
+cat > /etc/apt/sources.list.d/smallphoneai-ubuntu.sources <<EOF
 Types: deb
 URIs: $selected_mirror
 Suites: $codename $codename-updates $codename-backports

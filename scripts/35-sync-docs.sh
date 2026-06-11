@@ -2,7 +2,7 @@
 set -euo pipefail
 
 log() {
-  printf '[OpenHouseAI] %s\n' "$*"
+  printf '[SmallPhoneAI] %s\n' "$*"
 }
 
 run_logged() {
@@ -18,15 +18,15 @@ is_current_ubuntu() {
   [ -f /etc/os-release ] && grep -qi '^ID=ubuntu' /etc/os-release
 }
 
-detect_openhouseai_runtime() {
+detect_smallphoneai_runtime() {
   if is_current_ubuntu; then
     printf 'ubuntu'
     return 0
   fi
 
-  if [ -x "${PREFIX:-/data/data/com.termux/files/usr}/bin/openhouseai-env-probe" ]; then
-    "${PREFIX:-/data/data/com.termux/files/usr}/bin/openhouseai-env-probe" 2>/dev/null \
-      | awk -F= '$1=="OPENHOUSEAI_RUNTIME"{print $2; found=1} END{if(!found) exit 1}' \
+  if [ -x "${PREFIX:-/data/data/com.termux/files/usr}/bin/smallphoneai-env-probe" ]; then
+    "${PREFIX:-/data/data/com.termux/files/usr}/bin/smallphoneai-env-probe" 2>/dev/null \
+      | awk -F= '$1=="SMALLPHONEAI_RUNTIME"{print $2; found=1} END{if(!found) exit 1}' \
       && return 0
   fi
 
@@ -39,14 +39,14 @@ detect_openhouseai_runtime() {
 }
 
 run_environment_probe() {
-  local probe="${PREFIX:-/data/data/com.termux/files/usr}/bin/openhouseai-env-probe"
+  local probe="${PREFIX:-/data/data/com.termux/files/usr}/bin/smallphoneai-env-probe"
   if [ -x "$probe" ]; then
     log "正在执行环境探测命令：$probe"
     run_logged "$probe" || true
   else
     log "环境探测命令不存在，使用内置探测逻辑。"
   fi
-  log "当前运行环境：$(detect_openhouseai_runtime)"
+  log "当前运行环境：$(detect_smallphoneai_runtime)"
 }
 
 run_ubuntu_logged() {
@@ -69,20 +69,21 @@ if is_current_ubuntu; then
   TERMUX_HOME="/data/data/com.termux/files/home"
 fi
 
-DOC_ROOT="$TERMUX_HOME/openhouseai-docs"
+DOC_ROOT="$TERMUX_HOME/smallphoneai-docs"
 OFFICIAL_DOC_DIR="$DOC_ROOT/official"
 AGENT_NOTES_DIR="$DOC_ROOT/agent-notes"
 
-log "正在同步 OpenHouseAI 文档到 $OFFICIAL_DOC_DIR"
+log "正在同步 SmallPhoneAI 文档到 $OFFICIAL_DOC_DIR"
 mkdir -p "$OFFICIAL_DOC_DIR" "$AGENT_NOTES_DIR"
 
 cat > "$OFFICIAL_DOC_DIR/START_HERE.md" <<'EOF'
 # 从这里开始
 
-OpenHouseAI 文档分为两部分：
+SmallPhoneAI 文档分为两部分：
 
 1. `ENVIRONMENT.md`：说明当前 Android、Termux、Ubuntu、路径和安装范围。
 2. `MODEL_API_SETUP.md`：说明 Codex、Claude Code 和 Reasonix 如何登录，或如何配置大模型 API。
+3. `RUNTIME_COMPONENTS.md`：说明 SmallPhone、cc-connect/openhouse-connect 与 service-manager 的安装、启动和状态入口。
 
 建议顺序：
 - 先读 `ENVIRONMENT.md`，确认当前运行在哪里。
@@ -92,24 +93,30 @@ EOF
 cat > "$OFFICIAL_DOC_DIR/ENVIRONMENT.md" <<'EOF'
 # 运行环境说明
 
-OpenHouseAI 运行在 Android 手机上，结构如下：
+SmallPhoneAI 运行在 Android 手机上，结构如下：
 
 - Android 是宿主系统。
-- Termux 提供终端环境和包管理。
-- Ubuntu 通过 `proot-distro` 安装在 Termux 内。
+- Termux 提供终端环境、包管理、Ubuntu 启动、bridge 和恢复兜底。
+- Ubuntu 通过 `proot-distro` 安装在 Termux 内，是主要运行域。
 - OpenCode、Codex CLI、Claude Code、Reasonix 安装在 Ubuntu 内。
+- service-manager 默认运行在 Ubuntu/proot 内，是本机运行控制面。
+- cc-connect/openhouse-connect 默认运行在 Ubuntu/proot 内，提供 Agent bridge 和 Web client。
+- SmallPhone 默认运行在 Ubuntu/proot 内，是产品应用栈。
 
 ## 安装范围
 
-OpenHouseAI 只负责安装和检测：
+SmallPhoneAI bootstrap 负责安装、检查、注册和启动：
 
 - Ubuntu proot
 - OpenCode
 - Codex CLI
 - Claude Code
 - Reasonix
+- service-manager
+- cc-connect/openhouse-connect
+- SmallPhone
 
-Node.js 不作为单独可见阶段。Codex、Claude Code 和 Reasonix 安装阶段会在内部检测并按需安装 Node.js。
+Node.js 不作为单独可见阶段。Codex、Claude Code、Reasonix 和 SmallPhone 相关阶段会在内部检测并按需安装或使用 Node.js。
 
 ## 阶段顺序
 
@@ -118,32 +125,36 @@ Node.js 不作为单独可见阶段。Codex、Claude Code 和 Reasonix 安装阶
 1. 准备 Termux 路径、配置和文档。
 2. 安装 Termux 基础包。
 3. 测速并选择 Ubuntu rootfs 镜像源，然后安装 Ubuntu rootfs。
-4. 同步 OpenHouseAI 文档。
+4. 同步 SmallPhoneAI 文档。
 5. 安装 Ubuntu 基础包。
 6. 设置打开 Termux 后默认进入 Ubuntu。
 7. 安装 OpenCode。
 8. 安装 Codex CLI。
 9. 安装 Claude Code。
 10. 安装 Reasonix。
+11. 进入 Ubuntu/proot，调用 service-manager、cc-connect/openhouse-connect、SmallPhone 子仓库自己的 `scripts/install.sh`、`scripts/check.sh`、`scripts/register-service.sh`。
+12. 在 Ubuntu/proot 内启动 service-manager，并通过 `group:local-stack` 启动已注册服务。
+13. 输出最终状态 JSON，供 App Shell 做健康判断。
 
 默认进入 Ubuntu 必须在安装 OpenCode、Codex CLI、Claude Code 和 Reasonix 之前完成。
 
-Ubuntu rootfs 安装不会使用代理。安装脚本会先测试内置的 Ubuntu cloud image 镜像源，选择当前可达且较快的 rootfs URL，再执行 `proot-distro install -n ubuntu <rootfs-url>`。如需指定源，可在执行前设置 `OPENHOUSEAI_UBUNTU_ROOTFS_URL`。
+Ubuntu rootfs 安装不会使用代理。安装脚本会先测试内置的 Ubuntu cloud image 镜像源，选择当前可达且较快的 rootfs URL，再执行 `proot-distro install -n ubuntu <rootfs-url>`。如需指定源，可在执行前设置 `SMALLPHONEAI_UBUNTU_ROOTFS_URL`。
 
 ## 路径
 
 - Termux 主目录：`/data/data/com.termux/files/home`
 - 工作区：`/data/data/com.termux/files/home/workspace`
-- 官方文档：`/data/data/com.termux/files/home/openhouseai-docs/official`
-- Agent 笔记：`/data/data/com.termux/files/home/openhouseai-docs/agent-notes`
-- 启动入口配置：`/data/data/com.termux/files/home/.openhouseai`
+- 官方文档：`/data/data/com.termux/files/home/smallphoneai-docs/official`
+- Agent 笔记：`/data/data/com.termux/files/home/smallphoneai-docs/agent-notes`
+- 启动入口配置：`/data/data/com.termux/files/home/.smallphoneai`
+- 运行组件仓库根目录：`~/smallphoneai-repos`
 
 Ubuntu 中如果存在以下短路径，优先使用短路径：
 
-- `~/openhouseai-docs/official`
-- `~/openhouseai-docs/agent-notes`
-- `~/openhouseai-links/docs-path.txt`
-- `~/openhouseai-links/workspace-path.txt`
+- `~/smallphoneai-docs/official`
+- `~/smallphoneai-docs/agent-notes`
+- `~/smallphoneai-links/docs-path.txt`
+- `~/smallphoneai-links/workspace-path.txt`
 
 ## 环境检测
 
@@ -151,8 +162,97 @@ Ubuntu 中如果存在以下短路径，优先使用短路径：
 
 预期探测命令：
 
-- Termux：`openhouseai-env-probe`
-- Ubuntu：`~/bin/openhouseai-env-probe`
+- Termux：`smallphoneai-env-probe`
+- Ubuntu：`~/bin/smallphoneai-env-probe`
+
+## App Shell 状态接口
+
+以下命令输出 JSON，不包含普通日志前后缀：
+
+```bash
+bash bootstrap.sh status
+bash bootstrap.sh check
+bash bootstrap.sh hooks
+```
+EOF
+
+cat > "$OFFICIAL_DOC_DIR/RUNTIME_COMPONENTS.md" <<'EOF'
+# SmallPhoneAI 运行组件
+
+SmallPhoneAI bootstrap 只编排组件，不复制组件内部安装逻辑。默认组件是：
+
+- `service-manager`
+- `cc-connect` / `openhouse-connect`
+- `SmallPhone`
+- `smallphone-likegirl` control test
+
+每个组件仓库需要提供可重复执行的入口：
+
+```text
+scripts/install.sh
+scripts/check.sh
+scripts/register-service.sh
+```
+
+## 命令
+
+```bash
+bash bootstrap.sh components
+bash bootstrap.sh start
+bash bootstrap.sh repair
+bash bootstrap.sh status
+```
+
+`components` 会安装、检查并刷新 service-manager 注册。`start` 会确保 service-manager 可访问，请求启动 `group:local-stack`，然后输出状态 JSON。`repair` 会先重新执行组件入口，再启动并输出状态 JSON。完整 `install`/`full` 最后同样会输出状态 JSON。
+
+`hooks` 和维护清单会把 `install`、`full`、`start`、`repair` 标记为 `reportsFinalHealth: true`。这些命令可以先输出进度日志；最终健康结果是 stdout 上最后一个 JSON 对象。
+
+## 默认端口
+
+状态和启动健康检查使用当前 SmallPhoneAI 运行端口：
+
+| 组件 | URL |
+| --- | --- |
+| SmallPhone frontend | `http://127.0.0.1:22082/` |
+| SmallPhone core API | `http://127.0.0.1:22000/` |
+| cc-connect webclient | `http://127.0.0.1:21040/` |
+| service-manager | `http://127.0.0.1:20087/` |
+
+控制测试应用端口：
+
+| 组件 | URL |
+| --- | --- |
+| smallphone-likegirl | `http://127.0.0.1:23003/` |
+| smallphone-likegirl clone | `http://127.0.0.1:23008/` |
+
+`cc-connect` 默认是 readiness 必需项。只有显式设置 `SMALLPHONEAI_CC_CONNECT_DISABLED=1` 或 `SMALLPHONEAI_DISABLE_CC_CONNECT=1` 时，状态 JSON 才会把 cc-connect 标记为 disabled 并允许跳过该项。
+
+## 默认路径
+
+如果开发路径存在，bootstrap 优先使用：
+
+```text
+/root/projects/service-manager
+/root/cc-connect-fresh
+/root/projects/smallphone/smallphone-active
+```
+
+否则会在 `~/smallphoneai-repos` 下按需 clone：
+
+```text
+~/smallphoneai-repos/service-manager
+~/smallphoneai-repos/openhouse-connect
+~/smallphoneai-repos/smallphone-active
+```
+
+可通过环境变量覆盖：
+
+```bash
+SMALLPHONEAI_SERVICE_MANAGER_DIR=/path/to/service-manager
+SMALLPHONEAI_CC_CONNECT_DIR=/path/to/openhouse-connect
+SMALLPHONEAI_SMALLPHONE_DIR=/path/to/smallphone-active
+SMALLPHONEAI_COMPONENT_TARGETS=service-manager,cc-connect,smallphone
+```
 EOF
 
 cat > "$OFFICIAL_DOC_DIR/MODEL_API_SETUP.md" <<'EOF'
@@ -234,7 +334,7 @@ export ANTHROPIC_API_KEY="你的 Anthropic API key"
 
 ```bash
 mkdir -p "$HOME/bin"
-cat > "$HOME/bin/openhouseai-configure-claude-deepseek" <<'CONFIG_TOOL'
+cat > "$HOME/bin/smallphoneai-configure-claude-deepseek" <<'CONFIG_TOOL'
 #!/usr/bin/env bash
 set -euo pipefail
 
@@ -245,8 +345,8 @@ if [ -z "$deepseek_key" ]; then
 fi
 
 config_file="$HOME/.bashrc"
-start_marker="# >>> OpenHouseAI Claude Code DeepSeek >>>"
-end_marker="# <<< OpenHouseAI Claude Code DeepSeek <<<"
+start_marker="# >>> SmallPhoneAI Claude Code DeepSeek >>>"
+end_marker="# <<< SmallPhoneAI Claude Code DeepSeek <<<"
 tmp_file="$(mktemp)"
 
 awk -v start="$start_marker" -v end="$end_marker" '
@@ -272,13 +372,13 @@ mv "$tmp_file" "$config_file"
 chmod 600 "$config_file"
 echo "Claude Code DeepSeek 配置已写入 $config_file。请执行：source ~/.bashrc"
 CONFIG_TOOL
-chmod +x "$HOME/bin/openhouseai-configure-claude-deepseek"
+chmod +x "$HOME/bin/smallphoneai-configure-claude-deepseek"
 ```
 
 之后运行：
 
 ```bash
-openhouseai-configure-claude-deepseek
+smallphoneai-configure-claude-deepseek
 source ~/.bashrc
 claude
 ```
@@ -342,14 +442,15 @@ printenv ANTHROPIC_API_KEY
 EOF
 
 cat > "$OFFICIAL_DOC_DIR/README.md" <<'EOF'
-# OpenHouseAI 文档
+# SmallPhoneAI 文档
 
 本目录只保留两类说明：
 
 1. 运行环境说明：见 `ENVIRONMENT.md`。
-2. Codex、Claude Code 和 Reasonix 的登录/API 配置：见 `MODEL_API_SETUP.md`。
+2. 运行组件安装、启动和状态：见 `RUNTIME_COMPONENTS.md`。
+3. Codex、Claude Code 和 Reasonix 的登录/API 配置：见 `MODEL_API_SETUP.md`。
 EOF
 
-run_ubuntu_logged bash -lc 'set -euo pipefail; mkdir -p "$HOME/openhouseai-docs"; ln -sfn /data/data/com.termux/files/home/openhouseai-docs/official "$HOME/openhouseai-docs/official"; ln -sfn /data/data/com.termux/files/home/openhouseai-docs/agent-notes "$HOME/openhouseai-docs/agent-notes"; printf "%s\n" "$HOME/openhouseai-docs/official"'
+run_ubuntu_logged bash -lc 'set -euo pipefail; mkdir -p "$HOME/smallphoneai-docs"; ln -sfn /data/data/com.termux/files/home/smallphoneai-docs/official "$HOME/smallphoneai-docs/official"; ln -sfn /data/data/com.termux/files/home/smallphoneai-docs/agent-notes "$HOME/smallphoneai-docs/agent-notes"; printf "%s\n" "$HOME/smallphoneai-docs/official"'
 
-log "OpenHouseAI 文档同步阶段完成。"
+log "SmallPhoneAI 文档同步阶段完成。"

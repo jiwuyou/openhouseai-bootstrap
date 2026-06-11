@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-OPENHOUSEAI_DIR="${OPENHOUSEAI_DIR:-$HOME/.openhouseai-bootstrap}"
-OPENHOUSEAI_RAW_BASE="${OPENHOUSEAI_RAW_BASE:-https://raw.githubusercontent.com/jiwuyou/openhouseai-bootstrap/main}"
+SMALLPHONEAI_DIR="${SMALLPHONEAI_DIR:-$HOME/.smallphoneai-bootstrap}"
+SMALLPHONEAI_RAW_BASE="${SMALLPHONEAI_RAW_BASE:-https://raw.githubusercontent.com/jiwuyou/openhouseai-bootstrap/main}"
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
 log() {
-  printf '[OpenHouseAI] %s\n' "$*"
+  printf '[SmallPhoneAI] %s\n' "$*"
 }
 
 die() {
@@ -21,7 +21,7 @@ run_logged() {
 
 configure_termux_main_repo() {
   local sources_file="${PREFIX:-/data/data/com.termux/files/usr}/etc/apt/sources.list"
-  local repo_url="${OPENHOUSEAI_TERMUX_MAIN_REPO:-}"
+  local repo_url="${SMALLPHONEAI_TERMUX_MAIN_REPO:-}"
 
   [ -n "${PREFIX:-}" ] || return 0
   [ -d "$(dirname "$sources_file")" ] || return 0
@@ -38,7 +38,7 @@ configure_termux_main_repo() {
   fi
 
   log "切换 Termux main 镜像源：$repo_url"
-  cp "$sources_file" "$sources_file.openhouseai.bak" 2>/dev/null || true
+  cp "$sources_file" "$sources_file.smallphoneai.bak" 2>/dev/null || true
   printf 'deb %s stable main\n' "$repo_url" > "$sources_file"
 }
 
@@ -59,21 +59,21 @@ https://mirror.sunred.org/termux/termux-main
     repo_time="${metrics%% *}"
     http_code="${metrics##* }"
     if [ "$http_code" = "200" ] && [ -n "$repo_time" ]; then
-      printf '[OpenHouseAI] Termux 镜像测速：%s %ss\n' "$repo" "$repo_time" >&2
+      printf '[SmallPhoneAI] Termux 镜像测速：%s %ss\n' "$repo" "$repo_time" >&2
       if [ -z "$best_time" ] || awk "BEGIN{exit !($repo_time < $best_time)}"; then
         best_time="$repo_time"
         best_repo="$repo"
       fi
     else
-      printf '[OpenHouseAI] Termux 镜像不可用：%s\n' "$repo" >&2
+      printf '[SmallPhoneAI] Termux 镜像不可用：%s\n' "$repo" >&2
     fi
   done
 
   if [ -n "$best_repo" ]; then
-    printf '[OpenHouseAI] 选择最快 Termux main 镜像源：%s\n' "$best_repo" >&2
+    printf '[SmallPhoneAI] 选择最快 Termux main 镜像源：%s\n' "$best_repo" >&2
     printf '%s\n' "$best_repo"
   else
-    printf '[OpenHouseAI] Termux 镜像测速失败，回退到 packages-cf.termux.dev\n' >&2
+    printf '[SmallPhoneAI] Termux 镜像测速失败，回退到 packages-cf.termux.dev\n' >&2
     printf '%s\n' "https://packages-cf.termux.dev/apt/termux-main"
   fi
 }
@@ -130,7 +130,7 @@ ensure_termux_curl() {
 
 required_stage_scripts() {
   case "${1:-full}" in
-    check)
+    env-check|termux-check)
       printf '%s\n' 00-check-termux.sh
       ;;
     prepare)
@@ -163,7 +163,24 @@ required_stage_scripts() {
     reasonix)
       printf '%s\n' 46-install-reasonix.sh
       ;;
-    full|""|menu)
+    components|runtime-components)
+      printf '%s\n' 50-install-runtime-components.sh
+      ;;
+    start|restart)
+      printf '%s\n' \
+        60-start-smallphone.sh \
+        65-smallphone-status.sh
+      ;;
+    status|hooks|check)
+      printf '%s\n' 65-smallphone-status.sh
+      ;;
+    repair)
+      printf '%s\n' \
+        50-install-runtime-components.sh \
+        60-start-smallphone.sh \
+        65-smallphone-status.sh
+      ;;
+    full|install|""|menu)
       printf '%s\n' \
         00-check-termux.sh \
         10-prepare-termux.sh \
@@ -175,7 +192,10 @@ required_stage_scripts() {
         40-install-opencode.sh \
         42-install-codex.sh \
         44-install-claude-code.sh \
-        46-install-reasonix.sh
+        46-install-reasonix.sh \
+        50-install-runtime-components.sh \
+        60-start-smallphone.sh \
+        65-smallphone-status.sh
       ;;
     *)
       return 1
@@ -187,18 +207,18 @@ ensure_local_layout() {
   local command="${1:-full}"
   local name
 
-  mkdir -p "$OPENHOUSEAI_DIR/scripts"
-
   if [ -d "$SCRIPT_DIR/scripts" ]; then
     return 0
   fi
 
+  mkdir -p "$SMALLPHONEAI_DIR/scripts"
+
   ensure_termux_curl
 
-  log "正在从 $OPENHOUSEAI_RAW_BASE 下载当前动作需要的阶段脚本"
+  log "正在从 $SMALLPHONEAI_RAW_BASE 下载当前动作需要的阶段脚本"
   for name in $(required_stage_scripts "$command"); do
-    download_file "$OPENHOUSEAI_RAW_BASE/scripts/$name" "$OPENHOUSEAI_DIR/scripts/$name"
-    chmod +x "$OPENHOUSEAI_DIR/scripts/$name"
+    download_file "$SMALLPHONEAI_RAW_BASE/scripts/$name" "$SMALLPHONEAI_DIR/scripts/$name"
+    chmod +x "$SMALLPHONEAI_DIR/scripts/$name"
   done
 }
 
@@ -207,7 +227,7 @@ script_path() {
   if [ -f "$SCRIPT_DIR/scripts/$name" ]; then
     printf '%s/scripts/%s\n' "$SCRIPT_DIR" "$name"
   else
-    printf '%s/scripts/%s\n' "$OPENHOUSEAI_DIR" "$name"
+    printf '%s/scripts/%s\n' "$SMALLPHONEAI_DIR" "$name"
   fi
 }
 
@@ -215,12 +235,13 @@ root_path() {
   if [ -d "$SCRIPT_DIR/scripts" ]; then
     printf '%s\n' "$SCRIPT_DIR"
   else
-    printf '%s\n' "$OPENHOUSEAI_DIR"
+    printf '%s\n' "$SMALLPHONEAI_DIR"
   fi
 }
 
 run_stage() {
   local name="$1"
+  shift || true
   local path
   local root
   path="$(script_path "$name")"
@@ -228,8 +249,20 @@ run_stage() {
   [ -f "$path" ] || die "缺少阶段脚本：$path"
   chmod +x "$path"
   log "开始：$name"
-  OPENHOUSEAI_ROOT="$root" bash "$path"
+  SMALLPHONEAI_ROOT="$root" bash "$path" "$@"
   log "完成：$name"
+}
+
+run_machine_stage() {
+  local name="$1"
+  shift || true
+  local path
+  local root
+  path="$(script_path "$name")"
+  root="$(root_path)"
+  [ -f "$path" ] || die "缺少阶段脚本：$path"
+  chmod +x "$path"
+  SMALLPHONEAI_ROOT="$root" bash "$path" "$@"
 }
 
 run_full_install() {
@@ -244,25 +277,33 @@ run_full_install() {
   run_stage 42-install-codex.sh
   run_stage 44-install-claude-code.sh
   run_stage 46-install-reasonix.sh
+  run_stage 50-install-runtime-components.sh
+  run_stage 60-start-smallphone.sh
+  run_machine_stage 65-smallphone-status.sh status
 }
 
 show_menu() {
   cat <<EOF
-OpenHouseAI Installer
+SmallPhoneAI Installer
 
-1. 完整安装 OpenCode、Codex、Claude Code、Reasonix
-2. 只检查 Termux 环境
+1. 完整安装并启动 SmallPhone
+2. 查看 SmallPhoneAI 机器可读状态
 3. 只准备 Termux 路径、配置和文档
 4. 只安装 Termux 基础包
 5. 只安装 Ubuntu
-6. 只同步 OpenHouseAI 文档
+6. 只同步 SmallPhoneAI 文档
 7. 只更新 Ubuntu 软件包
 8. 设置默认进入 Ubuntu
 9. 只安装 OpenCode
 10. 只安装 Codex
 11. 只安装 Claude Code
 12. 只安装 Reasonix
-13. 退出
+13. 安装/注册 SmallPhone 运行组件
+14. 启动 SmallPhone 运行栈
+15. 修复 SmallPhone 运行栈
+16. 查看 App Shell hooks
+17. 只检查 Termux 环境
+18. 退出
 EOF
 }
 
@@ -271,11 +312,19 @@ main() {
   ensure_local_layout "${1:-full}" || die "未知命令：${1:-}"
 
   case "${1:-}" in
-    full)
+    full|install)
       run_full_install
       return
       ;;
-    check)
+    check|status)
+      run_machine_stage 65-smallphone-status.sh status
+      return
+      ;;
+    hooks)
+      run_machine_stage 65-smallphone-status.sh hooks
+      return
+      ;;
+    env-check|termux-check)
       run_stage 00-check-termux.sh
       return
       ;;
@@ -319,6 +368,21 @@ main() {
       run_stage 46-install-reasonix.sh
       return
       ;;
+    components|runtime-components)
+      run_stage 50-install-runtime-components.sh
+      return
+      ;;
+    start|restart)
+      run_stage 60-start-smallphone.sh
+      run_machine_stage 65-smallphone-status.sh status
+      return
+      ;;
+    repair)
+      run_stage 50-install-runtime-components.sh
+      run_stage 60-start-smallphone.sh
+      run_machine_stage 65-smallphone-status.sh status
+      return
+      ;;
     ""|menu)
       ;;
     *)
@@ -328,11 +392,11 @@ main() {
 
   while true; do
     show_menu
-    printf '请选择 [1-12]: '
+    printf '请选择 [1-18]: '
     read -r choice
     case "$choice" in
       1) run_full_install ;;
-      2) run_stage 00-check-termux.sh ;;
+      2) run_machine_stage 65-smallphone-status.sh status ;;
       3) run_stage 10-prepare-termux.sh ;;
       4) run_stage 12-update-termux-packages.sh ;;
       5) run_stage 20-install-ubuntu.sh ;;
@@ -343,8 +407,13 @@ main() {
       10) run_stage 42-install-codex.sh ;;
       11) run_stage 44-install-claude-code.sh ;;
       12) run_stage 46-install-reasonix.sh ;;
-      13) exit 0 ;;
-      *) log "请输入 1 到 12。" ;;
+      13) run_stage 50-install-runtime-components.sh ;;
+      14) run_stage 60-start-smallphone.sh; run_machine_stage 65-smallphone-status.sh status ;;
+      15) run_stage 50-install-runtime-components.sh; run_stage 60-start-smallphone.sh; run_machine_stage 65-smallphone-status.sh status ;;
+      16) run_machine_stage 65-smallphone-status.sh hooks ;;
+      17) run_stage 00-check-termux.sh ;;
+      18) exit 0 ;;
+      *) log "请输入 1 到 18。" ;;
     esac
   done
 }

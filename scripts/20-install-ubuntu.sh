@@ -2,7 +2,7 @@
 set -euo pipefail
 
 log() {
-  printf '[OpenHouseAI] %s\n' "$*"
+  printf '[SmallPhoneAI] %s\n' "$*"
 }
 
 run_logged() {
@@ -18,15 +18,15 @@ is_current_ubuntu() {
   [ -f /etc/os-release ] && grep -qi '^ID=ubuntu' /etc/os-release
 }
 
-detect_openhouseai_runtime() {
+detect_smallphoneai_runtime() {
   if is_current_ubuntu; then
     printf 'ubuntu'
     return 0
   fi
 
-  if [ -x "${PREFIX:-/data/data/com.termux/files/usr}/bin/openhouseai-env-probe" ]; then
-    "${PREFIX:-/data/data/com.termux/files/usr}/bin/openhouseai-env-probe" 2>/dev/null \
-      | awk -F= '$1=="OPENHOUSEAI_RUNTIME"{print $2; found=1} END{if(!found) exit 1}' \
+  if [ -x "${PREFIX:-/data/data/com.termux/files/usr}/bin/smallphoneai-env-probe" ]; then
+    "${PREFIX:-/data/data/com.termux/files/usr}/bin/smallphoneai-env-probe" 2>/dev/null \
+      | awk -F= '$1=="SMALLPHONEAI_RUNTIME"{print $2; found=1} END{if(!found) exit 1}' \
       && return 0
   fi
 
@@ -39,14 +39,14 @@ detect_openhouseai_runtime() {
 }
 
 run_environment_probe() {
-  local probe="${PREFIX:-/data/data/com.termux/files/usr}/bin/openhouseai-env-probe"
+  local probe="${PREFIX:-/data/data/com.termux/files/usr}/bin/smallphoneai-env-probe"
   if [ -x "$probe" ]; then
     log "正在执行环境探测命令：$probe"
     run_logged "$probe" || true
   else
     log "环境探测命令不存在，使用内置探测逻辑。"
   fi
-  log "当前运行环境：$(detect_openhouseai_runtime)"
+  log "当前运行环境：$(detect_smallphoneai_runtime)"
 }
 
 run_environment_probe
@@ -57,16 +57,16 @@ if is_current_ubuntu; then
 fi
 
 if ! is_termux; then
-  log "Ubuntu rootfs 安装阶段只能在 Termux 外层运行。当前运行环境：$(detect_openhouseai_runtime)"
+  log "Ubuntu rootfs 安装阶段只能在 Termux 外层运行。当前运行环境：$(detect_smallphoneai_runtime)"
   exit 2
 fi
 
 TERMUX_HOME="${HOME:-/data/data/com.termux/files/home}"
-UBUNTU_PROBE_STAGING="$TERMUX_HOME/.openhouseai-bootstrap/openhouseai-env-probe-ubuntu.sh"
+UBUNTU_PROBE_STAGING="$TERMUX_HOME/.smallphoneai-bootstrap/smallphoneai-env-probe-ubuntu.sh"
 
 ubuntu_rootfs_candidates() {
-  if [ -n "${OPENHOUSEAI_UBUNTU_ROOTFS_URL:-}" ]; then
-    printf '%s\n' "$OPENHOUSEAI_UBUNTU_ROOTFS_URL"
+  if [ -n "${SMALLPHONEAI_UBUNTU_ROOTFS_URL:-}" ]; then
+    printf '%s\n' "$SMALLPHONEAI_UBUNTU_ROOTFS_URL"
     return 0
   fi
 
@@ -120,7 +120,7 @@ EOF
 }
 
 install_ubuntu_env_probe_cli() {
-  if proot-distro login ubuntu -- bash -lc 'test -x "$HOME/bin/openhouseai-env-probe"' >/dev/null 2>&1; then
+  if proot-distro login ubuntu -- bash -lc 'test -x "$HOME/bin/smallphoneai-env-probe"' >/dev/null 2>&1; then
     log "Ubuntu 侧环境探测 CLI 已存在。"
     return 0
   fi
@@ -165,17 +165,17 @@ detect_ubuntu_rootfs() {
 }
 
 main() {
-  printf 'OPENHOUSEAI_INSTALL_SIDE=%s\n' "$INSTALL_SIDE"
-  printf 'OPENHOUSEAI_RUNTIME=%s\n' "$(detect_runtime)"
-  printf 'OPENHOUSEAI_UBUNTU_ROOTFS=%s\n' "$(detect_ubuntu_rootfs)"
+  printf 'SMALLPHONEAI_INSTALL_SIDE=%s\n' "$INSTALL_SIDE"
+  printf 'SMALLPHONEAI_RUNTIME=%s\n' "$(detect_runtime)"
+  printf 'SMALLPHONEAI_UBUNTU_ROOTFS=%s\n' "$(detect_ubuntu_rootfs)"
 }
 
 main "$@"
 EOF
   chmod 755 "$UBUNTU_PROBE_STAGING"
-  run_logged proot-distro login ubuntu -- bash -lc 'mkdir -p "$HOME/bin"; cp "/data/data/com.termux/files/home/.openhouseai-bootstrap/openhouseai-env-probe-ubuntu.sh" "$HOME/bin/openhouseai-env-probe"; chmod 755 "$HOME/bin/openhouseai-env-probe"; "$HOME/bin/openhouseai-env-probe"'
+  run_logged proot-distro login ubuntu -- bash -lc 'mkdir -p "$HOME/bin"; cp "/data/data/com.termux/files/home/.smallphoneai-bootstrap/smallphoneai-env-probe-ubuntu.sh" "$HOME/bin/smallphoneai-env-probe"; chmod 755 "$HOME/bin/smallphoneai-env-probe"; "$HOME/bin/smallphoneai-env-probe"'
   rm -f "$UBUNTU_PROBE_STAGING"
-  log "已注入 Ubuntu 侧环境探测 CLI：~/bin/openhouseai-env-probe"
+  log "已注入 Ubuntu 侧环境探测 CLI：~/bin/smallphoneai-env-probe"
 }
 
 if ! command -v proot-distro >/dev/null 2>&1; then

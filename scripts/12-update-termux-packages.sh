@@ -2,7 +2,7 @@
 set -euo pipefail
 
 log() {
-  printf '[OpenHouseAI] %s\n' "$*"
+  printf '[SmallPhoneAI] %s\n' "$*"
 }
 
 run_logged() {
@@ -12,7 +12,7 @@ run_logged() {
 
 configure_termux_main_repo() {
   local sources_file="${PREFIX:-/data/data/com.termux/files/usr}/etc/apt/sources.list"
-  local repo_url="${OPENHOUSEAI_TERMUX_MAIN_REPO:-}"
+  local repo_url="${SMALLPHONEAI_TERMUX_MAIN_REPO:-}"
 
   if [ ! -d "$(dirname "$sources_file")" ]; then
     log "未找到 apt 源目录，跳过 Termux 镜像源配置：$(dirname "$sources_file")"
@@ -31,7 +31,7 @@ configure_termux_main_repo() {
   fi
 
   log "切换 Termux main 镜像源：$repo_url"
-  cp "$sources_file" "$sources_file.openhouseai.bak" 2>/dev/null || true
+  cp "$sources_file" "$sources_file.smallphoneai.bak" 2>/dev/null || true
   printf 'deb %s stable main\n' "$repo_url" > "$sources_file"
 }
 
@@ -52,21 +52,21 @@ https://mirror.sunred.org/termux/termux-main
     repo_time="${metrics%% *}"
     http_code="${metrics##* }"
     if [ "$http_code" = "200" ] && [ -n "$repo_time" ]; then
-      printf '[OpenHouseAI] Termux 镜像测速：%s %ss\n' "$repo" "$repo_time" >&2
+      printf '[SmallPhoneAI] Termux 镜像测速：%s %ss\n' "$repo" "$repo_time" >&2
       if [ -z "$best_time" ] || awk "BEGIN{exit !($repo_time < $best_time)}"; then
         best_time="$repo_time"
         best_repo="$repo"
       fi
     else
-      printf '[OpenHouseAI] Termux 镜像不可用：%s\n' "$repo" >&2
+      printf '[SmallPhoneAI] Termux 镜像不可用：%s\n' "$repo" >&2
     fi
   done
 
   if [ -n "$best_repo" ]; then
-    printf '[OpenHouseAI] 选择最快 Termux main 镜像源：%s\n' "$best_repo" >&2
+    printf '[SmallPhoneAI] 选择最快 Termux main 镜像源：%s\n' "$best_repo" >&2
     printf '%s\n' "$best_repo"
   else
-    printf '[OpenHouseAI] Termux 镜像测速失败，回退到 packages-cf.termux.dev\n' >&2
+    printf '[SmallPhoneAI] Termux 镜像测速失败，回退到 packages-cf.termux.dev\n' >&2
     printf '%s\n' "https://packages-cf.termux.dev/apt/termux-main"
   fi
 }
@@ -79,15 +79,15 @@ is_current_ubuntu() {
   [ -f /etc/os-release ] && grep -qi '^ID=ubuntu' /etc/os-release
 }
 
-detect_openhouseai_runtime() {
+detect_smallphoneai_runtime() {
   if is_current_ubuntu; then
     printf 'ubuntu'
     return 0
   fi
 
-  if [ -x "${PREFIX:-/data/data/com.termux/files/usr}/bin/openhouseai-env-probe" ]; then
-    "${PREFIX:-/data/data/com.termux/files/usr}/bin/openhouseai-env-probe" 2>/dev/null \
-      | awk -F= '$1=="OPENHOUSEAI_RUNTIME"{print $2; found=1} END{if(!found) exit 1}' \
+  if [ -x "${PREFIX:-/data/data/com.termux/files/usr}/bin/smallphoneai-env-probe" ]; then
+    "${PREFIX:-/data/data/com.termux/files/usr}/bin/smallphoneai-env-probe" 2>/dev/null \
+      | awk -F= '$1=="SMALLPHONEAI_RUNTIME"{print $2; found=1} END{if(!found) exit 1}' \
       && return 0
   fi
 
@@ -100,20 +100,20 @@ detect_openhouseai_runtime() {
 }
 
 run_environment_probe() {
-  local probe="${PREFIX:-/data/data/com.termux/files/usr}/bin/openhouseai-env-probe"
+  local probe="${PREFIX:-/data/data/com.termux/files/usr}/bin/smallphoneai-env-probe"
   if [ -x "$probe" ]; then
     log "正在执行环境探测命令：$probe"
     run_logged "$probe" || true
   else
     log "环境探测命令不存在，使用内置探测逻辑。"
   fi
-  log "当前运行环境：$(detect_openhouseai_runtime)"
+  log "当前运行环境：$(detect_smallphoneai_runtime)"
 }
 
 run_environment_probe
 
 if ! is_termux; then
-  log "Termux 基础包阶段只能在 Termux 外层运行。当前运行环境：$(detect_openhouseai_runtime)"
+  log "Termux 基础包阶段只能在 Termux 外层运行。当前运行环境：$(detect_smallphoneai_runtime)"
   exit 2
 fi
 

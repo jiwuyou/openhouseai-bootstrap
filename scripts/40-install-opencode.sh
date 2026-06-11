@@ -2,7 +2,7 @@
 set -euo pipefail
 
 log() {
-  printf '[OpenHouseAI] %s\n' "$*"
+  printf '[SmallPhoneAI] %s\n' "$*"
 }
 
 run_logged() {
@@ -18,15 +18,15 @@ is_current_ubuntu() {
   [ -f /etc/os-release ] && grep -qi '^ID=ubuntu' /etc/os-release
 }
 
-detect_openhouseai_runtime() {
+detect_smallphoneai_runtime() {
   if is_current_ubuntu; then
     printf 'ubuntu'
     return 0
   fi
 
-  if [ -x "${PREFIX:-/data/data/com.termux/files/usr}/bin/openhouseai-env-probe" ]; then
-    "${PREFIX:-/data/data/com.termux/files/usr}/bin/openhouseai-env-probe" 2>/dev/null \
-      | awk -F= '$1=="OPENHOUSEAI_RUNTIME"{print $2; found=1} END{if(!found) exit 1}' \
+  if [ -x "${PREFIX:-/data/data/com.termux/files/usr}/bin/smallphoneai-env-probe" ]; then
+    "${PREFIX:-/data/data/com.termux/files/usr}/bin/smallphoneai-env-probe" 2>/dev/null \
+      | awk -F= '$1=="SMALLPHONEAI_RUNTIME"{print $2; found=1} END{if(!found) exit 1}' \
       && return 0
   fi
 
@@ -39,14 +39,14 @@ detect_openhouseai_runtime() {
 }
 
 run_environment_probe() {
-  local probe="${PREFIX:-/data/data/com.termux/files/usr}/bin/openhouseai-env-probe"
+  local probe="${PREFIX:-/data/data/com.termux/files/usr}/bin/smallphoneai-env-probe"
   if [ -x "$probe" ]; then
     log "正在执行环境探测命令：$probe"
     run_logged "$probe" || true
   else
     log "环境探测命令不存在，使用内置探测逻辑。"
   fi
-  log "当前运行环境：$(detect_openhouseai_runtime)"
+  log "当前运行环境：$(detect_smallphoneai_runtime)"
 }
 
 run_ubuntu_logged() {
@@ -86,12 +86,12 @@ fi
 mkdir -p "$HOME/.npm-global/bin"
 npm config set prefix "$HOME/.npm-global"
 npm config set registry "${NPM_REGISTRY:-https://registry.npmjs.org/}"
-npm config set fetch-retries "${OPENHOUSEAI_NPM_FETCH_RETRIES:-5}"
-npm config set fetch-retry-mintimeout "${OPENHOUSEAI_NPM_FETCH_RETRY_MINTIMEOUT:-20000}"
-npm config set fetch-retry-maxtimeout "${OPENHOUSEAI_NPM_FETCH_RETRY_MAXTIMEOUT:-120000}"
-npm config set fetch-timeout "${OPENHOUSEAI_NPM_FETCH_TIMEOUT:-600000}"
+npm config set fetch-retries "${SMALLPHONEAI_NPM_FETCH_RETRIES:-5}"
+npm config set fetch-retry-mintimeout "${SMALLPHONEAI_NPM_FETCH_RETRY_MINTIMEOUT:-20000}"
+npm config set fetch-retry-maxtimeout "${SMALLPHONEAI_NPM_FETCH_RETRY_MAXTIMEOUT:-120000}"
+npm config set fetch-timeout "${SMALLPHONEAI_NPM_FETCH_TIMEOUT:-600000}"
 
-install_timeout="${OPENHOUSEAI_NPM_INSTALL_TIMEOUT:-7200s}"
+install_timeout="${SMALLPHONEAI_NPM_INSTALL_TIMEOUT:-7200s}"
 for attempt in 1 2 3; do
   echo "正在安装 opencode-ai（第 $attempt 次，最长等待 $install_timeout）"
   if command -v timeout >/dev/null 2>&1; then
@@ -117,7 +117,7 @@ for PROFILE_FILE in "$HOME/.profile" "$HOME/.bashrc"; do
   touch "$PROFILE_FILE"
   if ! grep -Fq "$PATH_LINE" "$PROFILE_FILE"; then
     {
-      printf "\n# OpenHouseAI agent tools\n"
+      printf "\n# SmallPhoneAI agent tools\n"
       printf "%s\n" "$PATH_LINE"
     } >> "$PROFILE_FILE"
   fi
@@ -125,10 +125,10 @@ done'
 
 log "正在写入 Ubuntu 内的产品路径提示。"
 run_ubuntu_logged bash -lc 'set -euo pipefail
-mkdir -p "$HOME/openhouseai-links" "$HOME/workspace"
-printf "%s\n" "/data/data/com.termux/files/home/openhouseai-docs" > "$HOME/openhouseai-links/docs-path.txt"
-printf "%s\n" "/data/data/com.termux/files/home/workspace" > "$HOME/openhouseai-links/workspace-path.txt"
-echo "文档路径：$(cat "$HOME/openhouseai-links/docs-path.txt")"
-echo "工作区路径：$(cat "$HOME/openhouseai-links/workspace-path.txt")"'
+mkdir -p "$HOME/smallphoneai-links" "$HOME/workspace"
+printf "%s\n" "/data/data/com.termux/files/home/smallphoneai-docs" > "$HOME/smallphoneai-links/docs-path.txt"
+printf "%s\n" "/data/data/com.termux/files/home/workspace" > "$HOME/smallphoneai-links/workspace-path.txt"
+echo "文档路径：$(cat "$HOME/smallphoneai-links/docs-path.txt")"
+echo "工作区路径：$(cat "$HOME/smallphoneai-links/workspace-path.txt")"'
 
 log "OpenCode 安装阶段完成。"

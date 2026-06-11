@@ -2,7 +2,7 @@
 set -euo pipefail
 
 log() {
-  printf '[OpenHouseAI] %s\n' "$*"
+  printf '[SmallPhoneAI] %s\n' "$*"
 }
 
 run_logged() {
@@ -18,15 +18,15 @@ is_current_ubuntu() {
   [ -f /etc/os-release ] && grep -qi '^ID=ubuntu' /etc/os-release
 }
 
-detect_openhouseai_runtime() {
+detect_smallphoneai_runtime() {
   if is_current_ubuntu; then
     printf 'ubuntu'
     return 0
   fi
 
-  if [ -x "${PREFIX:-/data/data/com.termux/files/usr}/bin/openhouseai-env-probe" ]; then
-    "${PREFIX:-/data/data/com.termux/files/usr}/bin/openhouseai-env-probe" 2>/dev/null \
-      | awk -F= '$1=="OPENHOUSEAI_RUNTIME"{print $2; found=1} END{if(!found) exit 1}' \
+  if [ -x "${PREFIX:-/data/data/com.termux/files/usr}/bin/smallphoneai-env-probe" ]; then
+    "${PREFIX:-/data/data/com.termux/files/usr}/bin/smallphoneai-env-probe" 2>/dev/null \
+      | awk -F= '$1=="SMALLPHONEAI_RUNTIME"{print $2; found=1} END{if(!found) exit 1}' \
       && return 0
   fi
 
@@ -39,28 +39,28 @@ detect_openhouseai_runtime() {
 }
 
 run_environment_probe() {
-  local probe="${PREFIX:-/data/data/com.termux/files/usr}/bin/openhouseai-env-probe"
+  local probe="${PREFIX:-/data/data/com.termux/files/usr}/bin/smallphoneai-env-probe"
   if [ -x "$probe" ]; then
     log "正在执行环境探测命令：$probe"
     run_logged "$probe" || true
   else
     log "环境探测命令不存在，使用内置探测逻辑。"
   fi
-  log "当前运行环境：$(detect_openhouseai_runtime)"
+  log "当前运行环境：$(detect_smallphoneai_runtime)"
 }
 
 run_environment_probe
 
 if ! is_termux; then
-  log "Termux 准备阶段只能在 Termux 外层运行。当前运行环境：$(detect_openhouseai_runtime)"
+  log "Termux 准备阶段只能在 Termux 外层运行。当前运行环境：$(detect_smallphoneai_runtime)"
   exit 2
 fi
 
 TERMUX_HOME="${HOME:-/data/data/com.termux/files/home}"
 TERMUX_PREFIX="${PREFIX:-/data/data/com.termux/files/usr}"
 TERMUX_BIN_DIR="$TERMUX_PREFIX/bin"
-ENV_PROBE_COMMAND="$TERMUX_BIN_DIR/openhouseai-env-probe"
-DOC_DIR="$TERMUX_HOME/openhouseai-docs"
+ENV_PROBE_COMMAND="$TERMUX_BIN_DIR/smallphoneai-env-probe"
+DOC_DIR="$TERMUX_HOME/smallphoneai-docs"
 WORKSPACE_DIR="$TERMUX_HOME/workspace"
 TERMUX_CONFIG_DIR="$TERMUX_HOME/.termux"
 TERMUX_PROPERTIES_FILE="$TERMUX_CONFIG_DIR/termux.properties"
@@ -111,9 +111,9 @@ detect_ubuntu_rootfs() {
 }
 
 main() {
-  printf 'OPENHOUSEAI_INSTALL_SIDE=%s\n' "$INSTALL_SIDE"
-  printf 'OPENHOUSEAI_RUNTIME=%s\n' "$(detect_runtime)"
-  printf 'OPENHOUSEAI_UBUNTU_ROOTFS=%s\n' "$(detect_ubuntu_rootfs)"
+  printf 'SMALLPHONEAI_INSTALL_SIDE=%s\n' "$INSTALL_SIDE"
+  printf 'SMALLPHONEAI_RUNTIME=%s\n' "$(detect_runtime)"
+  printf 'SMALLPHONEAI_UBUNTU_ROOTFS=%s\n' "$(detect_ubuntu_rootfs)"
 }
 
 main "$@"
@@ -135,9 +135,9 @@ else
 fi
 
 cat > "$DOC_DIR/README.md" <<'EOF'
-# OpenHouseAI 文档
+# SmallPhoneAI 文档
 
-本目录用于保存 OpenHouseAI 文档和本机笔记。
+本目录用于保存 SmallPhoneAI 文档和本机笔记。
 
 正式说明会由“同步官方文档”阶段写入 `official/`：
 - `official/ENVIRONMENT.md`
@@ -147,9 +147,16 @@ EOF
 cat > "$DOC_DIR/ENVIRONMENT.md" <<'EOF'
 # 运行环境说明
 
-OpenHouseAI 运行在 Android Termux 中，并通过 `proot-distro` 提供 Ubuntu。OpenCode、Codex CLI、Claude Code 和 Reasonix 安装在 Ubuntu 内。
+SmallPhoneAI 运行在 Android Termux 中，并通过 `proot-distro` 提供 Ubuntu。OpenCode、Codex CLI、Claude Code 和 Reasonix 安装在 Ubuntu 内；SmallPhone、cc-connect/openhouse-connect 和 service-manager 由运行组件阶段调用各自仓库入口安装、检查和注册。
 
 工作区路径：`/data/data/com.termux/files/home/workspace`
+
+App Shell 可读取：
+
+```bash
+bash bootstrap.sh status
+bash bootstrap.sh hooks
+```
 EOF
 
 cat > "$DOC_DIR/MODEL_API_SETUP.md" <<'EOF'
