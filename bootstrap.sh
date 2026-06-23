@@ -166,6 +166,9 @@ required_stage_scripts() {
     components|runtime-components)
       printf '%s\n' 50-install-runtime-components.sh
       ;;
+    registry-sync|sync-registry)
+      printf '%s\n' 48-sync-openhouse-registry.sh
+      ;;
     start|restart)
       printf '%s\n' \
         60-start-smallphone.sh \
@@ -177,6 +180,7 @@ required_stage_scripts() {
     repair)
       printf '%s\n' \
         50-install-runtime-components.sh \
+        48-sync-openhouse-registry.sh \
         60-start-smallphone.sh \
         65-smallphone-status.sh
       ;;
@@ -194,6 +198,7 @@ required_stage_scripts() {
         44-install-claude-code.sh \
         46-install-reasonix.sh \
         50-install-runtime-components.sh \
+        48-sync-openhouse-registry.sh \
         60-start-smallphone.sh \
         65-smallphone-status.sh
       ;;
@@ -278,6 +283,7 @@ run_full_install() {
   run_stage 44-install-claude-code.sh
   run_stage 46-install-reasonix.sh
   run_stage 50-install-runtime-components.sh
+  run_stage 48-sync-openhouse-registry.sh
   run_stage 60-start-smallphone.sh
   run_machine_stage 65-smallphone-status.sh status
 }
@@ -299,11 +305,12 @@ SmallPhoneAI Installer
 11. 只安装 Claude Code
 12. 只安装 Reasonix
 13. 安装/注册 SmallPhone 运行组件
-14. 启动 SmallPhone 运行栈
-15. 修复 SmallPhone 运行栈
-16. 查看 App Shell hooks
-17. 只检查 Termux 环境
-18. 退出
+14. 同步 OpenHouseAI registry
+15. 启动 SmallPhone 运行栈
+16. 修复 SmallPhone 运行栈
+17. 查看 App Shell hooks
+18. 只检查 Termux 环境
+19. 退出
 EOF
 }
 
@@ -372,6 +379,10 @@ main() {
       run_stage 50-install-runtime-components.sh
       return
       ;;
+    registry-sync|sync-registry)
+      run_stage 48-sync-openhouse-registry.sh
+      return
+      ;;
     start|restart)
       run_stage 60-start-smallphone.sh
       run_machine_stage 65-smallphone-status.sh status
@@ -379,6 +390,7 @@ main() {
       ;;
     repair)
       run_stage 50-install-runtime-components.sh
+      run_stage 48-sync-openhouse-registry.sh
       run_stage 60-start-smallphone.sh
       run_machine_stage 65-smallphone-status.sh status
       return
@@ -392,7 +404,7 @@ main() {
 
   while true; do
     show_menu
-    printf '请选择 [1-18]: '
+    printf '请选择 [1-19]: '
     read -r choice
     case "$choice" in
       1) run_full_install ;;
@@ -408,12 +420,13 @@ main() {
       11) run_stage 44-install-claude-code.sh ;;
       12) run_stage 46-install-reasonix.sh ;;
       13) run_stage 50-install-runtime-components.sh ;;
-      14) run_stage 60-start-smallphone.sh; run_machine_stage 65-smallphone-status.sh status ;;
-      15) run_stage 50-install-runtime-components.sh; run_stage 60-start-smallphone.sh; run_machine_stage 65-smallphone-status.sh status ;;
-      16) run_machine_stage 65-smallphone-status.sh hooks ;;
-      17) run_stage 00-check-termux.sh ;;
-      18) exit 0 ;;
-      *) log "请输入 1 到 18。" ;;
+      14) run_stage 48-sync-openhouse-registry.sh ;;
+      15) run_stage 60-start-smallphone.sh; run_machine_stage 65-smallphone-status.sh status ;;
+      16) run_stage 50-install-runtime-components.sh; run_stage 48-sync-openhouse-registry.sh; run_stage 60-start-smallphone.sh; run_machine_stage 65-smallphone-status.sh status ;;
+      17) run_machine_stage 65-smallphone-status.sh hooks ;;
+      18) run_stage 00-check-termux.sh ;;
+      19) exit 0 ;;
+      *) log "请输入 1 到 19。" ;;
     esac
   done
 }
