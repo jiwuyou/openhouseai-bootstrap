@@ -1,0 +1,14 @@
+{
+  "schemaVersion": 1,
+  "channel": "stable",
+  "packageName": "com.termux",
+  "latestVersionCode": 119,
+  "latestVersionName": "0.119.0",
+  "apkUrl": "https://example.com/openhouse/releases/openhouseai-0.119.0-universal.apk",
+  "apkSha256": "0000000000000000000000000000000000000000000000000000000000000000",
+  "apkSizeBytes": 123456789,
+  "signingCertificateSha256": "",
+  "runtimePayloadVersion": "2026.06.26.1",
+  "forceUpdate": false,
+  "releaseNotes": "Example release manifest for a static OpenHouseAI APK release server."
+}

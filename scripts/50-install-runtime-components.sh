@@ -55,6 +55,7 @@ if is_termux && [ "${SMALLPHONEAI_RUNTIME_COMPONENTS_IN_UBUNTU:-1}" = "1" ]; the
         SMALLPHONEAI_COMPONENTS_AUTO_CLONE="${SMALLPHONEAI_COMPONENTS_AUTO_CLONE:-0}" \
         SMALLPHONEAI_COMPONENTS_STRICT="${SMALLPHONEAI_COMPONENTS_STRICT:-1}" \
         SMALLPHONEAI_COMPONENT_TARGETS="${SMALLPHONEAI_COMPONENT_TARGETS:-}" \
+        SMALLPHONEAI_FORCE_PAYLOAD_REFRESH="${SMALLPHONEAI_FORCE_PAYLOAD_REFRESH:-0}" \
         SMALLPHONEAI_SERVICE_MANAGER_DIR="${SMALLPHONEAI_SERVICE_MANAGER_DIR:-}" \
         SMALLPHONEAI_CC_CONNECT_DIR="${SMALLPHONEAI_CC_CONNECT_DIR:-}" \
         SMALLPHONEAI_SMALLPHONE_DIR="${SMALLPHONEAI_SMALLPHONE_DIR:-}" \
@@ -75,12 +76,16 @@ component_source_mode="${SMALLPHONEAI_COMPONENT_SOURCE_MODE:-bundle}"
 allow_git_update="${SMALLPHONEAI_COMPONENTS_ALLOW_GIT_UPDATE:-${SMALLPHONEAI_COMPONENTS_AUTO_CLONE:-0}}"
 strict="${SMALLPHONEAI_COMPONENTS_STRICT:-1}"
 component_targets="${SMALLPHONEAI_COMPONENT_TARGETS:-}"
+force_payload_refresh="${SMALLPHONEAI_FORCE_PAYLOAD_REFRESH:-0}"
 failures=0
 
 normalize_target() {
   case "$1" in
     openhouse-connect)
       printf 'cc-connect'
+      ;;
+    hermes-agent|hermes-webui)
+      printf 'hermes'
       ;;
     *)
       printf '%s' "$1"
@@ -132,7 +137,7 @@ validate_component_targets() {
     [ -n "$item" ] || continue
     target="$(normalize_target "$item")"
     case "$target" in
-      service-manager|cc-connect|smallphone)
+      service-manager|cc-connect|smallphone|hermes)
         ;;
       *)
         warn "未知组件目标：$item"
@@ -270,6 +275,14 @@ payload_dir_needs_refresh() {
       [ -f "$source/scripts/install.sh" ] && grep -Fq 'Dependency installation is disabled' "$source/scripts/install.sh" \
         || return 0
       ;;
+    hermes)
+      [ -f "$source/openhouse/register-service.sh" ] \
+        && grep -Fq '/api/v1/registry/apply' "$source/openhouse/register-service.sh" \
+        && [ -f "$source/openhouse/component-manifest.json" ] \
+        && [ -f "$source/openhouse/openhouse.ai.md" ] \
+        && [ -f "$source/openhouse/capabilities.json" ] \
+        || return 0
+      ;;
   esac
 
   return 1
@@ -290,6 +303,15 @@ validate_payload_source() {
   esac
 
   if [ -d "$source" ]; then
+    if [ "$payload_name" = "hermes" ]; then
+      if [ ! -f "$source/openhouse/install.sh" ] \
+        || [ ! -f "$source/openhouse/check.sh" ] \
+        || [ ! -f "$source/openhouse/register-service.sh" ]; then
+        warn "$name: APK payload directory is missing openhouse/install.sh, openhouse/check.sh, or openhouse/register-service.sh: $source"
+        return 1
+      fi
+      return 0
+    fi
     if [ ! -f "$source/scripts/install.sh" ] || [ ! -f "$source/scripts/check.sh" ]; then
       warn "$name: APK payload directory is missing scripts/install.sh or scripts/check.sh: $source"
       return 1
@@ -308,6 +330,18 @@ validate_payload_source() {
     if ! tar -"$tar_list_flags" "$source" >/dev/null 2>&1; then
       warn "$name: APK payload archive is not a readable tar/tar.gz: $source"
       return 1
+    fi
+    if [ "$payload_name" = "hermes" ]; then
+      if ! payload_archive_contains "$source" '(^|/)openhouse/install\.sh$' \
+        || ! payload_archive_contains "$source" '(^|/)openhouse/check\.sh$' \
+        || ! payload_archive_contains "$source" '(^|/)openhouse/register-service\.sh$' \
+        || ! payload_archive_contains "$source" '(^|/)openhouse/component-manifest\.json$' \
+        || ! payload_archive_contains "$source" '(^|/)openhouse/openhouse\.ai\.md$' \
+        || ! payload_archive_contains "$source" '(^|/)openhouse/capabilities\.json$'; then
+        warn "$name: APK payload archive must contain Hermes openhouse integration files: $source"
+        return 1
+      fi
+      return 0
     fi
     if ! payload_archive_contains "$source" '(^|/)scripts/install\.sh$' \
       || ! payload_archive_contains "$source" '(^|/)scripts/check\.sh$'; then
@@ -372,10 +406,10 @@ extract_payload_archive() {
   work_dir="$(mktemp -d "${TMPDIR:-/tmp}/smallphoneai-payload.XXXXXX")"
   tar -"$tar_extract_flags" "$source" -C "$work_dir"
 
-  if [ -f "$work_dir/scripts/install.sh" ]; then
+  if [ -f "$work_dir/scripts/install.sh" ] || [ -f "$work_dir/openhouse/install.sh" ]; then
     payload_dir="$work_dir"
   else
-    payload_dir="$(find "$work_dir" -mindepth 3 -maxdepth 3 -path '*/scripts/install.sh' -type f -print | sed 's#/scripts/install\.sh$##' | head -n 1)"
+    payload_dir="$(find "$work_dir" -mindepth 2 -maxdepth 4 \( -path '*/scripts/install.sh' -o -path '*/openhouse/install.sh' \) -type f -print | sed -e 's#/scripts/install\.sh$##' -e 's#/openhouse/install\.sh$##' | head -n 1)"
   fi
 
   if [ -z "$payload_dir" ] || [ ! -d "$payload_dir" ]; then
@@ -401,7 +435,9 @@ install_payload_if_needed() {
   fi
 
   if [ -f "$dir/scripts/install.sh" ] && [ -f "$dir/scripts/check.sh" ]; then
-    if required_payload_executable "$payload_name" >/dev/null \
+    if [ "$force_payload_refresh" = "1" ]; then
+      log "$name: APK payload 刷新已开启，将从当前 APK bundle 覆盖刷新：$dir"
+    elif required_payload_executable "$payload_name" >/dev/null \
       && ! payload_dir_contains_executable "$dir" "$payload_name"; then
       log "$name: 已存在安装目录但缺少 APK bundle 必需二进制，将从 payload 刷新：$dir"
     elif payload_dir_needs_refresh "$dir" "$payload_name"; then
@@ -560,6 +596,12 @@ run_repo_script_command() {
         SMALLPHONE_SKIP_DEP_INSTALL=1 \
         "./$script"
       ;;
+    bundle:hermes:openhouse/install.sh)
+      run_logged env \
+        SMALLPHONEAI_OFFLINE_INSTALL=1 \
+        SMALLPHONEAI_LOCAL_INSTALL=1 \
+        "./$script"
+      ;;
     *)
       run_logged "./$script"
       ;;
@@ -617,6 +659,13 @@ run_component() {
     return 0
   fi
 
+  if [ "$payload_name" = "hermes" ]; then
+    run_repo_script "$name" "$dir" "openhouse/install.sh" "$required" "$payload_name"
+    run_repo_script "$name" "$dir" "openhouse/check.sh" "$required" "$payload_name"
+    run_repo_script "$name" "$dir" "openhouse/register-service.sh" "0" "$payload_name"
+    return 0
+  fi
+
   run_repo_script "$name" "$dir" "scripts/install.sh" "$required" "$payload_name"
   run_repo_script "$name" "$dir" "scripts/check.sh" "$required" "$payload_name"
   run_repo_script "$name" "$dir" "scripts/register-service.sh" "0" "$payload_name"
@@ -625,6 +674,7 @@ run_component() {
 service_manager_dir="${SMALLPHONEAI_SERVICE_MANAGER_DIR:-$(default_path service-manager)}"
 cc_connect_dir="${SMALLPHONEAI_CC_CONNECT_DIR:-$(default_path openhouse-connect)}"
 smallphone_dir="${SMALLPHONEAI_SMALLPHONE_DIR:-$(default_path smallphone-active)}"
+hermes_dir="${SMALLPHONEAI_HERMES_DIR:-$(default_path hermes)}"
 
 log "SmallPhoneAI 运行组件入口由各子仓库维护。"
 log "当前运行环境：$(detect_smallphoneai_runtime)"
@@ -632,11 +682,14 @@ log "组件仓库根目录：$repo_root"
 log "组件来源模式：$component_source_mode"
 if [ "$component_source_mode" = "bundle" ]; then
   log "APK payload 根目录：$payload_root"
+  if [ "$force_payload_refresh" = "1" ]; then
+    log "APK payload 强制刷新：开启"
+  fi
 fi
 if [ -n "$component_targets" ]; then
   log "本次仅处理指定组件：$component_targets"
 else
-  log "本次处理默认组件：service-manager、cc-connect/openhouse-connect、SmallPhone。"
+  log "本次处理默认组件：service-manager、cc-connect/openhouse-connect、SmallPhone、Hermes。"
 fi
 
 validate_component_targets
@@ -649,6 +702,9 @@ if should_run_component "cc-connect"; then
 fi
 if should_run_component "smallphone"; then
   run_component "SmallPhone" "$smallphone_dir" "${SMALLPHONEAI_SMALLPHONE_GIT_URL:-https://github.com/jiwuyou/wuxian-smallphone.git}" "1" "smallphone"
+fi
+if should_run_component "hermes"; then
+  run_component "Hermes" "$hermes_dir" "${SMALLPHONEAI_HERMES_GIT_URL:-}" "1" "hermes"
 fi
 
 if [ "$failures" -ne 0 ]; then

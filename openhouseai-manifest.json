@@ -10,7 +10,13 @@
   "machineReadable": {
     "status": { "type": "bootstrap", "args": ["status"], "output": "json" },
     "check": { "type": "bootstrap", "args": ["check"], "output": "json" },
-    "hooks": { "type": "bootstrap", "args": ["hooks"], "output": "json" }
+    "hooks": { "type": "bootstrap", "args": ["hooks"], "output": "json" },
+    "postApkUpdate": {
+      "type": "bootstrap",
+      "args": ["sync-core-stack"],
+      "reportsFinalHealth": true,
+      "finalHealth": { "format": "json", "source": "final stdout object" }
+    }
   },
   "runtimePayloads": {
     "firstRunSource": "apk_bundled",
@@ -108,6 +114,18 @@
           "action": {
             "type": "bootstrap",
             "args": ["repair"],
+            "reportsFinalHealth": true,
+            "finalHealth": { "format": "json", "source": "final stdout object" }
+          }
+        },
+        {
+          "id": "sync_core_stack",
+          "type": "button",
+          "label": "同步核心运行栈",
+          "description": "APK 更新后同步内置 service-manager、openhouse-connect、SmallPhone 核心组件，刷新 registry 并启动本机服务；不会执行首次安装的 apt/AI CLI 阶段。",
+          "action": {
+            "type": "bootstrap",
+            "args": ["sync-core-stack"],
             "reportsFinalHealth": true,
             "finalHealth": { "format": "json", "source": "final stdout object" }
           }
@@ -242,6 +260,17 @@
       "action": {
         "type": "bootstrap",
         "args": ["repair"],
+        "reportsFinalHealth": true,
+        "finalHealth": { "format": "json", "source": "final stdout object" }
+      }
+    },
+    {
+      "id": "sync_core_stack",
+      "title": "同步核心运行栈",
+      "description": "APK 更新后同步内置运行组件、registry 和本机服务状态，不执行首次安装的系统包或 AI CLI 安装阶段。",
+      "action": {
+        "type": "bootstrap",
+        "args": ["sync-core-stack"],
         "reportsFinalHealth": true,
         "finalHealth": { "format": "json", "source": "final stdout object" }
       }

@@ -169,6 +169,13 @@ required_stage_scripts() {
     registry-sync|sync-registry)
       printf '%s\n' 48-sync-openhouse-registry.sh
       ;;
+    sync-core-stack|post-apk-update|apk-update)
+      printf '%s\n' \
+        50-install-runtime-components.sh \
+        48-sync-openhouse-registry.sh \
+        60-start-smallphone.sh \
+        65-smallphone-status.sh
+      ;;
     start|restart)
       printf '%s\n' \
         60-start-smallphone.sh \
@@ -254,7 +261,9 @@ run_stage() {
   [ -f "$path" ] || die "缺少阶段脚本：$path"
   chmod +x "$path"
   log "开始：$name"
-  SMALLPHONEAI_ROOT="$root" bash "$path" "$@"
+  SMALLPHONEAI_ROOT="$root" \
+    SMALLPHONEAI_FORCE_PAYLOAD_REFRESH="${SMALLPHONEAI_FORCE_PAYLOAD_REFRESH:-0}" \
+    bash "$path" "$@"
   log "完成：$name"
 }
 
@@ -308,9 +317,10 @@ SmallPhoneAI Installer
 14. 同步 OpenHouseAI registry
 15. 启动 SmallPhone 运行栈
 16. 修复 SmallPhone 运行栈
-17. 查看 App Shell hooks
-18. 只检查 Termux 环境
-19. 退出
+17. APK 更新后同步核心运行栈
+18. 查看 App Shell hooks
+19. 只检查 Termux 环境
+20. 退出
 EOF
 }
 
@@ -388,6 +398,13 @@ main() {
       run_machine_stage 65-smallphone-status.sh status
       return
       ;;
+    sync-core-stack|post-apk-update|apk-update)
+      SMALLPHONEAI_FORCE_PAYLOAD_REFRESH=1 run_stage 50-install-runtime-components.sh
+      run_stage 48-sync-openhouse-registry.sh
+      run_stage 60-start-smallphone.sh
+      run_machine_stage 65-smallphone-status.sh status
+      return
+      ;;
     repair)
       run_stage 50-install-runtime-components.sh
       run_stage 48-sync-openhouse-registry.sh
@@ -404,7 +421,7 @@ main() {
 
   while true; do
     show_menu
-    printf '请选择 [1-19]: '
+    printf '请选择 [1-20]: '
     read -r choice
     case "$choice" in
       1) run_full_install ;;
@@ -423,10 +440,11 @@ main() {
       14) run_stage 48-sync-openhouse-registry.sh ;;
       15) run_stage 60-start-smallphone.sh; run_machine_stage 65-smallphone-status.sh status ;;
       16) run_stage 50-install-runtime-components.sh; run_stage 48-sync-openhouse-registry.sh; run_stage 60-start-smallphone.sh; run_machine_stage 65-smallphone-status.sh status ;;
-      17) run_machine_stage 65-smallphone-status.sh hooks ;;
-      18) run_stage 00-check-termux.sh ;;
-      19) exit 0 ;;
-      *) log "请输入 1 到 19。" ;;
+      17) run_stage 50-install-runtime-components.sh; run_stage 48-sync-openhouse-registry.sh; run_stage 60-start-smallphone.sh; run_machine_stage 65-smallphone-status.sh status ;;
+      18) run_machine_stage 65-smallphone-status.sh hooks ;;
+      19) run_stage 00-check-termux.sh ;;
+      20) exit 0 ;;
+      *) log "请输入 1 到 20。" ;;
     esac
   done
 }
