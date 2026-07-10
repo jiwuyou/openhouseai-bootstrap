@@ -167,7 +167,9 @@ required_stage_scripts() {
       printf '%s\n' 47-install-hermes.sh
       ;;
     components|runtime-components)
-      printf '%s\n' 50-install-runtime-components.sh
+      printf '%s\n' \
+        50-install-runtime-components.sh \
+        openhouse-system
       ;;
     registry-sync|sync-registry)
       printf '%s\n' 48-sync-openhouse-registry.sh
@@ -175,6 +177,7 @@ required_stage_scripts() {
     sync-core-stack|post-apk-update|apk-update)
       printf '%s\n' \
         50-install-runtime-components.sh \
+        openhouse-system \
         47-install-hermes.sh \
         48-sync-openhouse-registry.sh \
         60-start-smallphone.sh \
@@ -191,6 +194,7 @@ required_stage_scripts() {
     repair)
       printf '%s\n' \
         50-install-runtime-components.sh \
+        openhouse-system \
         47-install-hermes.sh \
         48-sync-openhouse-registry.sh \
         60-start-smallphone.sh \
@@ -210,6 +214,7 @@ required_stage_scripts() {
         44-install-claude-code.sh \
         46-install-reasonix.sh \
         50-install-runtime-components.sh \
+        openhouse-system \
         47-install-hermes.sh \
         48-sync-openhouse-registry.sh \
         60-start-smallphone.sh \

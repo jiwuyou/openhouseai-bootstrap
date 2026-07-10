@@ -96,10 +96,12 @@ cat > "$OFFICIAL_DOC_DIR/ENVIRONMENT.md" <<'EOF'
 SmallPhoneAI 运行在 Android 手机上，结构如下：
 
 - Android 是宿主系统。
-- Termux 提供终端环境、包管理、Ubuntu 启动、bridge 和恢复兜底。
-- Ubuntu 通过 `proot-distro` 安装在 Termux 内，是主要运行域。
+- Termux 提供终端环境、包管理、service-manager 控制面、Ubuntu 启动、bridge 和恢复兜底。
+- Ubuntu 通过 `proot-distro` 安装在 Termux 内，是业务服务和 Agent runtime 的主要运行域。
 - OpenCode、Codex CLI、Claude Code、Reasonix 安装在 Ubuntu 内。
-- service-manager 默认运行在 Ubuntu/proot 内，是本机运行控制面。
+- service-manager 默认运行在 Termux native 内，是本机运行控制面。
+- openhouse-system 是静态/CLI 主系统，读取 Termux native 内的主体名片并生成 AI 系统目录。
+- Ubuntu 内的 `/usr/local/bin/openhouse-system` 是 shim，只委托到 Termux native CLI 并带上 `--caller-runtime ubuntu`。
 - cc-connect/openhouse-connect 默认运行在 Ubuntu/proot 内，提供 Agent bridge 和 Web client。
 - SmallPhone 默认运行在 Ubuntu/proot 内，是产品应用栈。
 
@@ -132,9 +134,11 @@ Node.js 不作为单独可见阶段。Codex、Claude Code、Reasonix 和 SmallPh
 8. 安装 Codex CLI。
 9. 安装 Claude Code。
 10. 安装 Reasonix。
-11. 进入 Ubuntu/proot，调用 service-manager、cc-connect/openhouse-connect、SmallPhone 子仓库自己的 `scripts/install.sh`、`scripts/check.sh`、`scripts/register-service.sh`。
-12. 在 Ubuntu/proot 内启动 service-manager，并通过 `group:local-stack` 启动已注册服务。
-13. 输出最终状态 JSON，供 App Shell 做健康判断。
+11. 在 Termux native 安装/修复 service-manager，并使用 `$HOME/.config/openhouseai/service-manager/config.json`。
+12. 部署 openhouse-system、默认主体名片，并生成 `$HOME/.config/openhouseai/system/index.md` / `index.json`。
+13. 进入 Ubuntu/proot，调用 cc-connect/openhouse-connect、SmallPhone 子仓库自己的 `scripts/install.sh`、`scripts/check.sh`、`scripts/register-service.sh`。
+14. 通过 Termux native service-manager 启动 `group:local-stack` 已注册服务。
+15. 输出最终状态 JSON，供 App Shell 做健康判断。
 
 默认进入 Ubuntu 必须在安装 OpenCode、Codex CLI、Claude Code 和 Reasonix 之前完成。
 
@@ -203,7 +207,15 @@ bash bootstrap.sh repair
 bash bootstrap.sh status
 ```
 
-`components` 会安装、检查并刷新 service-manager 注册。`start` 会确保 service-manager 可访问，请求启动 `group:local-stack`，然后输出状态 JSON。`repair` 会先重新执行组件入口，再启动并输出状态 JSON。完整 `install`/`full` 最后同样会输出状态 JSON。
+`components` 会先部署 openhouse-system 主系统 CLI、默认主体名片和 AI 系统目录，再在 Termux native 安装/修复 service-manager 控制面，然后进入 Ubuntu/proot 安装、检查并刷新业务服务注册。`start` 会确保 Termux native service-manager 可访问，请求启动 `group:local-stack`，然后输出状态 JSON。`repair` 会先重新执行组件入口，再启动并输出状态 JSON。完整 `install`/`full` 最后同样会输出状态 JSON。
+
+排查某个 App/主体不可用时，AI/维护入口统一运行：
+
+```bash
+openhouse-system check <subject-id>
+```
+
+CLI 会先根据主体名片中的 `serviceRefs` 调用 service-manager 查询对应 service id 的状态和日志；服务层未发现问题后，再根据 runtime 分发 endpoint/path/skill/file 等非服务检查。不要要求 AI 直接进入 Ubuntu，也不要要求 AI 直接调用 service-manager HTTP。
 
 `hooks` 和维护清单会把 `install`、`full`、`start`、`repair` 标记为 `reportsFinalHealth: true`。这些命令可以先输出进度日志；最终健康结果是 stdout 上最后一个 JSON 对象。
 

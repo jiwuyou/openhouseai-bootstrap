@@ -6,10 +6,10 @@ runtime components, and exposes machine-readable hooks for the app shell.
 
 The intended runtime split is:
 
-- Termux native: installer, Ubuntu/proot launcher, bridge, and recovery
-  fallback.
-- Ubuntu/proot: primary runtime for `service-manager`, SmallPhone,
-  `cc-connect`, and app services.
+- Termux native: installer, `service-manager` control plane, Ubuntu/proot
+  launcher, bridge, status, and recovery fallback.
+- Ubuntu/proot: business services and agent runtimes managed by the native
+  `service-manager` through `proot-distro` wrappers/providers.
 
 ## Commands
 
@@ -48,8 +48,10 @@ ubuntu-packages -> entry-ubuntu -> opencode -> codex -> claude-code ->
 reasonix -> components -> start -> status
 ```
 
-`components` enters Ubuntu/proot by default, installs child repos from
-APK-bundled payloads, and then delegates to child repo contracts:
+`components` installs `service-manager` in outer Termux first, using
+`$HOME/.config/openhouseai/service-manager/config.json`, then enters
+Ubuntu/proot only for business component install/check/register work. It
+delegates child repo behavior to:
 
 - `service-manager`
 - `cc-connect` / `openhouse-connect`
@@ -61,7 +63,7 @@ The required APK asset archives are:
 
 | Component | APK asset path | Runtime target |
 | --- | --- | --- |
-| service-manager | `openhouse/product-payloads/service-manager.tar` | `$HOME/smallphoneai-repos/service-manager` |
+| service-manager | `openhouse/product-payloads/service-manager.tar` | Termux `$HOME/smallphoneai-repos/service-manager`, installed to `$PREFIX/bin/service-manager` |
 | cc-connect/openhouse-connect | `openhouse/product-payloads/openhouse-connect.tar` | `$HOME/smallphoneai-repos/openhouse-connect` |
 | SmallPhone | `openhouse/product-payloads/smallphone.tar` | `$HOME/smallphoneai-repos/smallphone-active` |
 
@@ -75,6 +77,56 @@ and `SMALLPHONEAI_COMPONENTS_ALLOW_GIT_UPDATE=1`.
 Each child repo owns its own `scripts/install.sh`, `scripts/check.sh`, and
 `scripts/register-service.sh`. This bootstrap only orchestrates those entry
 points.
+
+## OpenHouse Main System
+
+The bootstrap also deploys a non-daemon main-system CLI:
+
+```bash
+openhouse-system validate
+openhouse-system render
+openhouse-system describe pi-agent
+openhouse-system check pi-agent
+```
+
+This is the single maintenance and AI-facing entry point for subject knowledge
+and non-service checks. The real implementation and facts live in Termux
+native. Ubuntu gets a same-name shim at `/usr/local/bin/openhouse-system`; it
+delegates to the Termux native CLI and passes `--caller-runtime ubuntu`, so AI
+and maintenance scripts can use the same command from either Termux or Ubuntu
+without copying main-system state into Ubuntu.
+
+It reads subject cards from:
+
+```text
+$HOME/.config/openhouseai/subjects.d/*.json
+```
+
+and renders:
+
+```text
+$HOME/.config/openhouseai/system/index.json
+$HOME/.config/openhouseai/system/index.md
+```
+
+Subject cards describe what exists in the OpenHouse system for humans and AI:
+title, kind, summary, `serviceRefs`, entries, locations, AI-facing notes, and
+optional `checks.afterServiceOk`. `serviceRefs` may be strings for legacy cards,
+or objects such as `{ "id": "pi-web", "runtime": "ubuntu", "manager":
+"service-manager" }`. They must not duplicate service commands; service
+lifecycle remains owned by `service-manager`.
+
+When troubleshooting a specific app or subject:
+
+1. Run `openhouse-system check <subject-id>`.
+2. The CLI checks the linked `service-manager` service status and logs first.
+3. If the service layer shows a problem, it stops there and reports the service
+   issue.
+4. If services are running, the CLI performs endpoint/path/skill/file checks
+   using the runtime context from the subject card.
+
+AI and maintenance entry points should call this CLI instead of directly
+entering Ubuntu or directly calling service-manager HTTP APIs.
 
 ## App Shell Hooks
 

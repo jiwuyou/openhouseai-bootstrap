@@ -42,9 +42,187 @@ detect_smallphoneai_runtime() {
   printf 'unknown'
 }
 
+normalize_bootstrap_target() {
+  case "$1" in
+    openhouse-system|main-system|system)
+      printf 'openhouse-system'
+      ;;
+    openhouse-connect)
+      printf 'cc-connect'
+      ;;
+    hermes-agent|hermes-webui)
+      printf 'hermes'
+      ;;
+    *)
+      printf '%s' "$1"
+      ;;
+  esac
+}
+
+bootstrap_target_requested() {
+  local target="$1"
+  local rest item normalized
+  rest="${SMALLPHONEAI_COMPONENT_TARGETS:-}"
+  [ -n "$rest" ] || return 0
+
+  while [ -n "$rest" ]; do
+    case "$rest" in
+      *,*)
+        item="${rest%%,*}"
+        rest="${rest#*,}"
+        ;;
+      *)
+        item="$rest"
+        rest=""
+        ;;
+    esac
+    normalized="$(normalize_bootstrap_target "$item")"
+    [ "$normalized" = "$target" ] && return 0
+  done
+
+  return 1
+}
+
+bootstrap_targets_without_service_manager() {
+  local rest item normalized out
+  rest="${SMALLPHONEAI_COMPONENT_TARGETS:-}"
+  if [ -z "$rest" ]; then
+    printf '%s\n' "cc-connect,smallphone,hermes"
+    return 0
+  fi
+
+  out=""
+  while [ -n "$rest" ]; do
+    case "$rest" in
+      *,*)
+        item="${rest%%,*}"
+        rest="${rest#*,}"
+        ;;
+      *)
+        item="$rest"
+        rest=""
+        ;;
+    esac
+    normalized="$(normalize_bootstrap_target "$item")"
+    [ -n "$normalized" ] || continue
+    case "$normalized" in
+      service-manager|openhouse-system)
+        continue
+        ;;
+    esac
+    out="${out:+$out,}$normalized"
+  done
+  printf '%s\n' "$out"
+}
+
+termux_service_manager_config_path() {
+  local termux_home
+  termux_home="${OPENHOUSEAI_TERMUX_HOME:-$HOME}"
+  printf '%s\n' "${SMALLPHONEAI_SERVICE_MANAGER_CONFIG_PATH:-${SERVICE_MANAGER_CONFIG_PATH:-$termux_home/.config/openhouseai/service-manager/config.json}}"
+}
+
+find_termux_service_manager_binary() {
+  local candidate
+  if command -v service-manager >/dev/null 2>&1; then
+    command -v service-manager
+    return 0
+  fi
+  for candidate in \
+    "${PREFIX:-/data/data/com.termux/files/usr}/bin/service-manager" \
+    "$HOME/smallphoneai-repos/service-manager/service-manager" \
+    "$HOME/smallphoneai-repos/service-manager/target/release/service-manager"; do
+    if [ -x "$candidate" ]; then
+      printf '%s\n' "$candidate"
+      return 0
+    fi
+  done
+  return 1
+}
+
+termux_service_manager_ready() {
+  local url="${SERVICE_MANAGER_URL:-http://${SMALLPHONEAI_SERVICE_MANAGER_BIND:-127.0.0.1:20087}}"
+  command -v curl >/dev/null 2>&1 || return 1
+  curl -fsS --max-time 2 "$url/api/v1/health" >/dev/null 2>&1
+}
+
+start_termux_service_manager_for_registration() {
+  local bind url cfg sm_bin
+  bind="${SMALLPHONEAI_SERVICE_MANAGER_BIND:-127.0.0.1:20087}"
+  url="${SERVICE_MANAGER_URL:-http://$bind}"
+  cfg="$(termux_service_manager_config_path)"
+
+  if termux_service_manager_ready; then
+    return 0
+  fi
+
+  if command -v sv >/dev/null 2>&1; then
+    sv up service-manager >/dev/null 2>&1 || true
+    for _ in $(seq 1 10); do
+      termux_service_manager_ready && return 0
+      sleep 1
+    done
+  fi
+
+  sm_bin="$(find_termux_service_manager_binary || true)"
+  [ -n "$sm_bin" ] || return 1
+
+  mkdir -p "$HOME/.smallphoneai/logs" "$(dirname "$cfg")"
+  log "正在 Termux native 启动 service-manager 以注册组件：$url"
+  nohup "$sm_bin" serve --config "$cfg" --bind "$bind" > "$HOME/.smallphoneai/logs/service-manager.log" 2>&1 < /dev/null &
+  for _ in $(seq 1 20); do
+    termux_service_manager_ready && return 0
+    sleep 1
+  done
+  return 1
+}
+
+resolve_termux_service_manager_token() {
+  local token sm_bin cfg
+  token="${SERVICE_MANAGER_TOKEN:-${SMALLPHONE_SERVICE_MANAGER_TOKEN:-}}"
+  if [ -n "$token" ]; then
+    printf '%s\n' "$token"
+    return 0
+  fi
+  sm_bin="$(find_termux_service_manager_binary || true)"
+  cfg="$(termux_service_manager_config_path)"
+  if [ -n "$sm_bin" ]; then
+    "$sm_bin" token show --config "$cfg" 2>/dev/null | tr -d '\r\n' || true
+  fi
+}
+
 if is_termux && [ "${SMALLPHONEAI_RUNTIME_COMPONENTS_IN_UBUNTU:-1}" = "1" ]; then
+  ubuntu_targets="$(bootstrap_targets_without_service_manager)"
+  native_token="${SERVICE_MANAGER_TOKEN:-${SMALLPHONE_SERVICE_MANAGER_TOKEN:-}}"
+  native_config="$(termux_service_manager_config_path)"
+
+  log "正在 Termux native 部署 openhouse-system 主系统 CLI。"
+  SMALLPHONEAI_RUNTIME_COMPONENTS_IN_UBUNTU=0 \
+    SMALLPHONEAI_COMPONENT_TARGETS=openhouse-system \
+    SMALLPHONEAI_SERVICE_MANAGER_CONFIG_PATH="$native_config" \
+    SERVICE_MANAGER_CONFIG_PATH="$native_config" \
+    bash -s < "$0"
+
+  if bootstrap_target_requested "service-manager"; then
+    log "正在 Termux native 安装 service-manager 控制面。"
+    SMALLPHONEAI_RUNTIME_COMPONENTS_IN_UBUNTU=0 \
+      SMALLPHONEAI_COMPONENT_TARGETS=service-manager \
+      SMALLPHONEAI_SERVICE_MANAGER_CONFIG_PATH="$native_config" \
+      SERVICE_MANAGER_CONFIG_PATH="$native_config" \
+      bash -s < "$0"
+    start_termux_service_manager_for_registration || warn "Termux native service-manager 暂未就绪；业务组件会在启动阶段再次刷新注册。"
+    native_token="$(resolve_termux_service_manager_token || true)"
+  elif [ -n "$ubuntu_targets" ]; then
+    start_termux_service_manager_for_registration || warn "Termux native service-manager 暂未就绪；业务组件可能只能完成安装/检查，注册会在启动阶段重试。"
+    native_token="$(resolve_termux_service_manager_token || true)"
+  fi
+
+  if [ -z "$ubuntu_targets" ]; then
+    log "本次组件目标不需要进入 Ubuntu。"
+    exit 0
+  fi
+
   if command -v proot-distro >/dev/null 2>&1 && proot-distro login ubuntu -- true >/dev/null 2>&1; then
-    log "正在 Ubuntu 内安装、检查并注册 SmallPhone 运行组件。"
+    log "正在 Ubuntu 内安装、检查并注册业务组件：$ubuntu_targets"
     SMALLPHONEAI_RUNTIME_COMPONENTS_IN_UBUNTU=0 \
       proot-distro login ubuntu -- env \
         SMALLPHONEAI_COMPONENT_REPO_ROOT="${SMALLPHONEAI_COMPONENT_REPO_ROOT:-/root/smallphoneai-repos}" \
@@ -54,14 +232,16 @@ if is_termux && [ "${SMALLPHONEAI_RUNTIME_COMPONENTS_IN_UBUNTU:-1}" = "1" ]; the
         SMALLPHONEAI_COMPONENTS_ALLOW_GIT_UPDATE="${SMALLPHONEAI_COMPONENTS_ALLOW_GIT_UPDATE:-0}" \
         SMALLPHONEAI_COMPONENTS_AUTO_CLONE="${SMALLPHONEAI_COMPONENTS_AUTO_CLONE:-0}" \
         SMALLPHONEAI_COMPONENTS_STRICT="${SMALLPHONEAI_COMPONENTS_STRICT:-1}" \
-        SMALLPHONEAI_COMPONENT_TARGETS="${SMALLPHONEAI_COMPONENT_TARGETS:-}" \
+        SMALLPHONEAI_COMPONENT_TARGETS="$ubuntu_targets" \
         SMALLPHONEAI_FORCE_PAYLOAD_REFRESH="${SMALLPHONEAI_FORCE_PAYLOAD_REFRESH:-0}" \
-        SMALLPHONEAI_SERVICE_MANAGER_DIR="${SMALLPHONEAI_SERVICE_MANAGER_DIR:-}" \
+        SMALLPHONEAI_SERVICE_MANAGER_DIR="" \
+        SMALLPHONEAI_SERVICE_MANAGER_CONFIG_PATH="$native_config" \
+        SMALLPHONEAI_REQUIRE_EXTERNAL_SERVICE_MANAGER=1 \
         SMALLPHONEAI_CC_CONNECT_DIR="${SMALLPHONEAI_CC_CONNECT_DIR:-}" \
         SMALLPHONEAI_SMALLPHONE_DIR="${SMALLPHONEAI_SMALLPHONE_DIR:-}" \
-        SERVICE_MANAGER_URL="${SERVICE_MANAGER_URL:-}" \
-        SERVICE_MANAGER_TOKEN="${SERVICE_MANAGER_TOKEN:-}" \
-        SMALLPHONE_SERVICE_MANAGER_TOKEN="${SMALLPHONE_SERVICE_MANAGER_TOKEN:-}" \
+        SERVICE_MANAGER_URL="${SERVICE_MANAGER_URL:-http://${SMALLPHONEAI_SERVICE_MANAGER_BIND:-127.0.0.1:20087}}" \
+        SERVICE_MANAGER_TOKEN="${SERVICE_MANAGER_TOKEN:-$native_token}" \
+        SMALLPHONE_SERVICE_MANAGER_TOKEN="${SMALLPHONE_SERVICE_MANAGER_TOKEN:-${SERVICE_MANAGER_TOKEN:-$native_token}}" \
         bash -s < "$0"
     exit $?
   fi
@@ -69,6 +249,41 @@ if is_termux && [ "${SMALLPHONEAI_RUNTIME_COMPONENTS_IN_UBUNTU:-1}" = "1" ]; the
 fi
 
 export PATH="$HOME/.local/node/bin:$HOME/.npm-global/bin:$HOME/.local/bin:$PATH"
+
+service_manager_shim_dir=""
+cleanup_service_manager_shim() {
+  if [ -n "$service_manager_shim_dir" ]; then
+    rm -rf "$service_manager_shim_dir" >/dev/null 2>&1 || true
+  fi
+}
+
+ensure_service_manager_token_shim() {
+  local token shim
+  if command -v service-manager >/dev/null 2>&1; then
+    return 0
+  fi
+  token="${SERVICE_MANAGER_TOKEN:-${SMALLPHONE_SERVICE_MANAGER_TOKEN:-}}"
+  [ -n "$token" ] || return 1
+  service_manager_shim_dir="$(mktemp -d "${TMPDIR:-/tmp}/smallphoneai-sm-shim.XXXXXX")"
+  shim="$service_manager_shim_dir/service-manager"
+  cat > "$shim" <<'SH'
+#!/usr/bin/env sh
+set -eu
+if [ "${1:-}" = "token" ] && [ "${2:-}" = "show" ]; then
+  printf '%s\n' "${SERVICE_MANAGER_TOKEN:-${SMALLPHONE_SERVICE_MANAGER_TOKEN:-}}"
+  exit 0
+fi
+printf '%s\n' "service-manager shim only supports: token show" >&2
+exit 2
+SH
+  chmod +x "$shim"
+  export PATH="$service_manager_shim_dir:$PATH"
+  trap cleanup_service_manager_shim EXIT INT HUP TERM
+}
+
+if is_current_ubuntu && [ "${SMALLPHONEAI_REQUIRE_EXTERNAL_SERVICE_MANAGER:-1}" = "1" ]; then
+  ensure_service_manager_token_shim || true
+fi
 
 repo_root="${SMALLPHONEAI_COMPONENT_REPO_ROOT:-$HOME/smallphoneai-repos}"
 payload_root="${SMALLPHONEAI_BUNDLED_PAYLOAD_ROOT:-${SMALLPHONEAI_OFFLINE_PAYLOAD_DIR:-${SMALLPHONEAI_PAYLOAD_ROOT:-$HOME/.smallphoneai-bootstrap/apk-assets/openhouse/product-payloads}}}"
@@ -78,9 +293,218 @@ strict="${SMALLPHONEAI_COMPONENTS_STRICT:-1}"
 component_targets="${SMALLPHONEAI_COMPONENT_TARGETS:-}"
 force_payload_refresh="${SMALLPHONEAI_FORCE_PAYLOAD_REFRESH:-0}"
 failures=0
+bootstrap_root="${SMALLPHONEAI_ROOT:-$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)}"
+openhouse_home="${OPENHOUSEAI_HOME:-$HOME/.config/openhouseai}"
+openhouse_subjects_dir="${OPENHOUSEAI_SUBJECTS_DIR:-$openhouse_home/subjects.d}"
+openhouse_schema_dir="${OPENHOUSEAI_SCHEMA_DIR:-$openhouse_home/schemas}"
+openhouse_system_dir="${OPENHOUSEAI_SYSTEM_DIR:-$openhouse_home/system}"
+
+install_openhouse_system_cli() {
+  local source="$bootstrap_root/scripts/openhouse-system"
+  local install_dir
+  local target
+
+  if [ ! -f "$source" ]; then
+    warn "openhouse-system CLI source not found: $source"
+    return 1
+  fi
+
+  if is_termux; then
+    install_dir="${PREFIX:-/data/data/com.termux/files/usr}/bin"
+  else
+    install_dir="$HOME/.local/bin"
+  fi
+  target="$install_dir/openhouse-system"
+  mkdir -p "$install_dir"
+  cp "$source" "$target"
+  chmod 755 "$target"
+  log "已部署 openhouse-system CLI：$target"
+}
+
+install_openhouse_system_schema() {
+  local source="$bootstrap_root/schemas/subject.schema.json"
+  local target="$openhouse_schema_dir/subject.schema.json"
+  mkdir -p "$openhouse_schema_dir"
+  if [ -f "$source" ]; then
+    cp "$source" "$target"
+  else
+    cat > "$target" <<'JSON'
+{"$schema":"https://json-schema.org/draft/2020-12/schema","title":"OpenHouse subject card","type":"object","required":["id","title","kind","summary"],"properties":{"id":{"type":"string"},"title":{"type":"string"},"kind":{"type":"string"},"summary":{"type":"string"},"serviceRefs":{"type":"array","items":{"oneOf":[{"type":"string"},{"type":"object","required":["id"],"properties":{"id":{"type":"string"},"runtime":{"type":"string"},"manager":{"type":"string"}}}]}},"entries":{"type":"array"},"locations":{"type":"array"},"ai":{"type":"object"},"checks":{"type":"object"}}}
+JSON
+  fi
+  log "已部署 OpenHouse 主体 schema：$target"
+}
+
+install_default_subject_file() {
+  local name="$1"
+  local target="$openhouse_subjects_dir/$name"
+  if [ -f "$target" ]; then
+    return 0
+  fi
+  mkdir -p "$openhouse_subjects_dir"
+  cat > "$target"
+  log "已写入默认主体名片：$target"
+}
+
+install_default_subjects() {
+  local source_dir="$bootstrap_root/subjects.d"
+  local file
+  mkdir -p "$openhouse_subjects_dir"
+  if [ -d "$source_dir" ]; then
+    for file in "$source_dir"/*.json; do
+      [ -f "$file" ] || continue
+      if [ ! -f "$openhouse_subjects_dir/$(basename "$file")" ]; then
+        cp "$file" "$openhouse_subjects_dir/$(basename "$file")"
+        log "已部署默认主体名片：$openhouse_subjects_dir/$(basename "$file")"
+      fi
+    done
+    return 0
+  fi
+
+  install_default_subject_file "pi-agent.json" <<'JSON'
+{"id":"pi-agent","title":"Pi Agent","kind":"runtime-http","summary":"OpenHouse main AI workbench and human-facing web entry.","serviceRefs":[{"id":"pi-web","runtime":"ubuntu","manager":"service-manager"}],"entries":[{"type":"web","label":"Pi Agent Web","url":"http://127.0.0.1:30141/"}],"locations":[{"runtime":"ubuntu","path":"/root/smallphoneai-repos/smallphone-active","purpose":"business application repo"}],"ai":{"description":"Pi Agent is the primary OpenHouse AI workbench. Its service state is controlled by service-manager through the pi-web service id.","whenUnavailable":"First inspect service-manager status and logs for pi-web. If pi-web is running, run openhouse-system check pi-agent."},"checks":{"serviceTimeoutSeconds":5,"afterServiceOk":[{"type":"http","url":"http://127.0.0.1:30141/","timeoutSeconds":4},{"type":"pathExists","runtime":"ubuntu","path":"/root/smallphoneai-repos/smallphone-active","timeoutSeconds":4}]}}
+JSON
+  install_default_subject_file "file-inbox.json" <<'JSON'
+{"id":"file-inbox","title":"File Inbox","kind":"file","summary":"Shared staging area for files opened with or shared to OpenHouse.","serviceRefs":[],"entries":[{"type":"file","label":"Android inbox","path":"/storage/emulated/0/OpenHouse/Inbox"}],"locations":[{"runtime":"android","path":"/storage/emulated/0/OpenHouse/Inbox","purpose":"user-visible Android storage"},{"runtime":"termux","path":"/data/data/com.termux/files/home/OpenHouse/Inbox","purpose":"Termux-native inbox projection"},{"runtime":"ubuntu","path":"/root/OpenHouse/Inbox","purpose":"Ubuntu/proot inbox projection"}],"ai":{"description":"Files from Android share/open-with flows should be staged here before AI processing.","whenUnavailable":"Check storage permission and projected inbox directories."},"checks":{"afterServiceOk":[{"type":"pathExists","runtime":"android","path":"/storage/emulated/0/OpenHouse/Inbox","timeoutSeconds":3}]}}
+JSON
+  install_default_subject_file "openhouse-workspace.json" <<'JSON'
+{"id":"openhouse-workspace","title":"OpenHouse Workspace","kind":"file","summary":"Native work partition with Android, Termux, and Ubuntu visible roots.","serviceRefs":[],"entries":[{"type":"file","label":"Android workspace","path":"/storage/emulated/0/OpenHouse"}],"locations":[{"runtime":"android","path":"/storage/emulated/0/OpenHouse","purpose":"shared phone storage"},{"runtime":"termux","path":"/data/data/com.termux/files/home/OpenHouse","purpose":"Termux-native workspace"},{"runtime":"ubuntu","path":"/root/OpenHouse","purpose":"Ubuntu/proot workspace"}],"ai":{"description":"Use this workspace when explaining where OpenHouse data lives across Android, Termux, and Ubuntu.","whenUnavailable":"Check storage permission and root directory projections."},"checks":{"afterServiceOk":[{"type":"pathExists","runtime":"android","path":"/storage/emulated/0/OpenHouse","timeoutSeconds":3},{"type":"pathExists","runtime":"ubuntu","path":"/root/OpenHouse","timeoutSeconds":4}]}}
+JSON
+  install_default_subject_file "service-control.json" <<'JSON'
+{"id":"service-control","title":"Service Control","kind":"runtime-http","summary":"Local service-manager control surface for service status, lifecycle actions, and logs.","serviceRefs":[],"entries":[{"type":"web","label":"service-manager","url":"http://127.0.0.1:20087/"}],"locations":[{"runtime":"termux","path":"/data/data/com.termux/files/home/.config/openhouseai/service-manager/config.json","purpose":"OpenHouse service-manager config and token"}],"ai":{"description":"service-manager is the standing service control layer. It answers service status, lifecycle, and logs for explicit service ids; it does not infer runtime or perform subject endpoint/file/skill checks.","whenUnavailable":"Repair the Termux native service-manager control plane before using higher-level subject checks."},"checks":{"afterServiceOk":[{"type":"http","url":"http://127.0.0.1:20087/api/v1/health","timeoutSeconds":3}]}}
+JSON
+}
+
+write_ubuntu_openhouse_system_shim() {
+  local target="${1:-/usr/local/bin/openhouse-system}"
+  mkdir -p "$(dirname "$target")"
+  cat > "$target" <<'SH'
+#!/usr/bin/env sh
+set -eu
+
+TERMUX_HOME="${OPENHOUSEAI_TERMUX_HOME:-/data/data/com.termux/files/home}"
+TERMUX_PREFIX="${OPENHOUSEAI_TERMUX_PREFIX:-/data/data/com.termux/files/usr}"
+NATIVE_CLI="${OPENHOUSE_SYSTEM_NATIVE_CLI:-$TERMUX_PREFIX/bin/openhouse-system}"
+
+if [ ! -f "$NATIVE_CLI" ]; then
+  printf '%s\n' "openhouse-system native CLI not found: $NATIVE_CLI" >&2
+  printf '%s\n' "Run this from Termux first: bash bootstrap.sh components" >&2
+  exit 127
+fi
+
+export OPENHOUSE_SYSTEM_CALLER_RUNTIME="${OPENHOUSE_SYSTEM_CALLER_RUNTIME:-ubuntu}"
+export HOME="$TERMUX_HOME"
+export PREFIX="$TERMUX_PREFIX"
+export OPENHOUSEAI_HOME="${OPENHOUSEAI_HOME:-$TERMUX_HOME/.config/openhouseai}"
+export OPENHOUSEAI_SUBJECTS_DIR="${OPENHOUSEAI_SUBJECTS_DIR:-$OPENHOUSEAI_HOME/subjects.d}"
+export OPENHOUSEAI_SYSTEM_DIR="${OPENHOUSEAI_SYSTEM_DIR:-$OPENHOUSEAI_HOME/system}"
+export SERVICE_MANAGER_CONFIG_PATH="${SERVICE_MANAGER_CONFIG_PATH:-$OPENHOUSEAI_HOME/service-manager/config.json}"
+export SMALLPHONEAI_SERVICE_MANAGER_CONFIG_PATH="${SMALLPHONEAI_SERVICE_MANAGER_CONFIG_PATH:-$SERVICE_MANAGER_CONFIG_PATH}"
+export SERVICE_MANAGER_URL="${SERVICE_MANAGER_URL:-http://127.0.0.1:20087}"
+export PATH="$TERMUX_PREFIX/bin:/system/bin:/system/xbin:$PATH"
+export LD_LIBRARY_PATH="$TERMUX_PREFIX/lib:${LD_LIBRARY_PATH:-}"
+
+if [ -x "$TERMUX_PREFIX/bin/bash" ]; then
+  exec "$TERMUX_PREFIX/bin/bash" "$NATIVE_CLI" --caller-runtime ubuntu "$@"
+fi
+
+exec /usr/bin/env bash "$NATIVE_CLI" --caller-runtime ubuntu "$@"
+SH
+  chmod 755 "$target"
+}
+
+install_ubuntu_openhouse_system_shim() {
+  local termux_home="${OPENHOUSEAI_TERMUX_HOME:-/data/data/com.termux/files/home}"
+  local termux_prefix="${OPENHOUSEAI_TERMUX_PREFIX:-${PREFIX:-/data/data/com.termux/files/usr}}"
+
+  if is_current_ubuntu; then
+    write_ubuntu_openhouse_system_shim "/usr/local/bin/openhouse-system"
+    log "已部署 Ubuntu openhouse-system shim：/usr/local/bin/openhouse-system"
+    return 0
+  fi
+
+  if is_termux && command -v proot-distro >/dev/null 2>&1 && proot-distro login ubuntu -- true >/dev/null 2>&1; then
+    log "正在 Ubuntu 内部署 openhouse-system shim。"
+    proot-distro login ubuntu -- env \
+      OPENHOUSEAI_TERMUX_HOME="$termux_home" \
+      OPENHOUSEAI_TERMUX_PREFIX="$termux_prefix" \
+      bash -s <<'SH'
+set -euo pipefail
+mkdir -p /usr/local/bin
+cat > /usr/local/bin/openhouse-system <<'EOS'
+#!/usr/bin/env sh
+set -eu
+
+TERMUX_HOME="${OPENHOUSEAI_TERMUX_HOME:-/data/data/com.termux/files/home}"
+TERMUX_PREFIX="${OPENHOUSEAI_TERMUX_PREFIX:-/data/data/com.termux/files/usr}"
+NATIVE_CLI="${OPENHOUSE_SYSTEM_NATIVE_CLI:-$TERMUX_PREFIX/bin/openhouse-system}"
+
+if [ ! -f "$NATIVE_CLI" ]; then
+  printf '%s\n' "openhouse-system native CLI not found: $NATIVE_CLI" >&2
+  printf '%s\n' "Run this from Termux first: bash bootstrap.sh components" >&2
+  exit 127
+fi
+
+export OPENHOUSE_SYSTEM_CALLER_RUNTIME="${OPENHOUSE_SYSTEM_CALLER_RUNTIME:-ubuntu}"
+export HOME="$TERMUX_HOME"
+export PREFIX="$TERMUX_PREFIX"
+export OPENHOUSEAI_HOME="${OPENHOUSEAI_HOME:-$TERMUX_HOME/.config/openhouseai}"
+export OPENHOUSEAI_SUBJECTS_DIR="${OPENHOUSEAI_SUBJECTS_DIR:-$OPENHOUSEAI_HOME/subjects.d}"
+export OPENHOUSEAI_SYSTEM_DIR="${OPENHOUSEAI_SYSTEM_DIR:-$OPENHOUSEAI_HOME/system}"
+export SERVICE_MANAGER_CONFIG_PATH="${SERVICE_MANAGER_CONFIG_PATH:-$OPENHOUSEAI_HOME/service-manager/config.json}"
+export SMALLPHONEAI_SERVICE_MANAGER_CONFIG_PATH="${SMALLPHONEAI_SERVICE_MANAGER_CONFIG_PATH:-$SERVICE_MANAGER_CONFIG_PATH}"
+export SERVICE_MANAGER_URL="${SERVICE_MANAGER_URL:-http://127.0.0.1:20087}"
+export PATH="$TERMUX_PREFIX/bin:/system/bin:/system/xbin:$PATH"
+export LD_LIBRARY_PATH="$TERMUX_PREFIX/lib:${LD_LIBRARY_PATH:-}"
+
+if [ -x "$TERMUX_PREFIX/bin/bash" ]; then
+  exec "$TERMUX_PREFIX/bin/bash" "$NATIVE_CLI" --caller-runtime ubuntu "$@"
+fi
+
+exec /usr/bin/env bash "$NATIVE_CLI" --caller-runtime ubuntu "$@"
+EOS
+chmod 755 /usr/local/bin/openhouse-system
+SH
+    return 0
+  fi
+
+  return 0
+}
+
+render_openhouse_system_index() {
+  mkdir -p "$openhouse_system_dir"
+  if ! command -v openhouse-system >/dev/null 2>&1; then
+    warn "openhouse-system 不在 PATH，跳过系统目录渲染。"
+    return 1
+  fi
+  if ! command -v jq >/dev/null 2>&1; then
+    warn "jq 不可用，跳过系统目录渲染。请安装：pkg install jq"
+    return 1
+  fi
+  OPENHOUSEAI_HOME="$openhouse_home" \
+    OPENHOUSEAI_SUBJECTS_DIR="$openhouse_subjects_dir" \
+    OPENHOUSEAI_SYSTEM_DIR="$openhouse_system_dir" \
+    openhouse-system render
+}
+
+install_openhouse_system() {
+  if is_current_ubuntu; then
+    install_ubuntu_openhouse_system_shim
+    return 0
+  fi
+
+  install_openhouse_system_cli || return 1
+  install_openhouse_system_schema
+  install_default_subjects
+  render_openhouse_system_index || warn "OpenHouse 主系统目录暂未渲染成功；可稍后执行：openhouse-system render"
+  install_ubuntu_openhouse_system_shim || warn "Ubuntu openhouse-system shim 部署未完成；可稍后从 Termux 重新运行：bash bootstrap.sh components"
+}
 
 normalize_target() {
   case "$1" in
+    openhouse-system|main-system|system)
+      printf 'openhouse-system'
+      ;;
     openhouse-connect)
       printf 'cc-connect'
       ;;
@@ -137,7 +561,7 @@ validate_component_targets() {
     [ -n "$item" ] || continue
     target="$(normalize_target "$item")"
     case "$target" in
-      service-manager|cc-connect|smallphone|hermes)
+      openhouse-system|service-manager|cc-connect|smallphone|hermes)
         ;;
       *)
         warn "未知组件目标：$item"
@@ -570,13 +994,26 @@ run_repo_script_command() {
   local dir="$2"
   local script="$3"
   local local_binary
+  local sm_config_path
+  local sm_install_service
 
   case "$component_source_mode:$payload_name:$script" in
     bundle:service-manager:scripts/install.sh)
       local_binary="$(local_component_binary_path "$payload_name" "$dir")"
+      sm_config_path="${SMALLPHONEAI_SERVICE_MANAGER_CONFIG_PATH:-${SERVICE_MANAGER_CONFIG_PATH:-$HOME/.config/openhouseai/service-manager/config.json}}"
+      if [ -n "${SMALLPHONEAI_SERVICE_MANAGER_INSTALL_SERVICE:-}" ]; then
+        sm_install_service="${SMALLPHONEAI_SERVICE_MANAGER_INSTALL_SERVICE}"
+      elif is_termux; then
+        sm_install_service="1"
+      else
+        sm_install_service="0"
+      fi
       run_logged env \
         SMALLPHONEAI_OFFLINE_INSTALL=1 \
         SMALLPHONEAI_LOCAL_INSTALL=1 \
+        CONFIG_PATH="$sm_config_path" \
+        BIND="${SMALLPHONEAI_SERVICE_MANAGER_BIND:-127.0.0.1:20087}" \
+        INSTALL_SERVICE="$sm_install_service" \
         SERVICE_MANAGER_INSTALL_MODE=local \
         "./$script" "$local_binary"
       ;;
@@ -689,8 +1126,10 @@ fi
 if [ -n "$component_targets" ]; then
   log "本次仅处理指定组件：$component_targets"
 else
-  log "本次处理默认组件：service-manager、cc-connect/openhouse-connect、SmallPhone、Hermes。"
+  log "本次处理默认组件：openhouse-system、service-manager、cc-connect/openhouse-connect、SmallPhone、Hermes。"
 fi
+
+install_openhouse_system || warn "OpenHouse 主系统 CLI/主体名片部署未完成。"
 
 validate_component_targets
 

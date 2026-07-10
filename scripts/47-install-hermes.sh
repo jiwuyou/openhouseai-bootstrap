@@ -160,8 +160,77 @@ stage_hermes_payload_for_ubuntu() {
   return 0
 }
 
+termux_service_manager_config_path() {
+  local termux_home
+  termux_home="${OPENHOUSEAI_TERMUX_HOME:-$HOME}"
+  printf '%s\n' "${SMALLPHONEAI_SERVICE_MANAGER_CONFIG_PATH:-${SERVICE_MANAGER_CONFIG_PATH:-$termux_home/.config/openhouseai/service-manager/config.json}}"
+}
+
+find_termux_service_manager_binary() {
+  local candidate
+  if command -v service-manager >/dev/null 2>&1; then
+    command -v service-manager
+    return 0
+  fi
+  for candidate in \
+    "${PREFIX:-/data/data/com.termux/files/usr}/bin/service-manager" \
+    "$HOME/smallphoneai-repos/service-manager/service-manager" \
+    "$HOME/smallphoneai-repos/service-manager/target/release/service-manager"; do
+    if [ -x "$candidate" ]; then
+      printf '%s\n' "$candidate"
+      return 0
+    fi
+  done
+  return 1
+}
+
+termux_service_manager_ready() {
+  local url="${SERVICE_MANAGER_URL:-http://${SMALLPHONEAI_SERVICE_MANAGER_BIND:-127.0.0.1:20087}}"
+  command -v curl >/dev/null 2>&1 || return 1
+  curl -fsS --max-time 2 "$url/api/v1/health" >/dev/null 2>&1
+}
+
+ensure_termux_service_manager_for_hermes() {
+  local bind cfg sm_bin
+  bind="${SMALLPHONEAI_SERVICE_MANAGER_BIND:-127.0.0.1:20087}"
+  cfg="$(termux_service_manager_config_path)"
+  termux_service_manager_ready && return 0
+  if command -v sv >/dev/null 2>&1; then
+    sv up service-manager >/dev/null 2>&1 || true
+    for _ in $(seq 1 10); do
+      termux_service_manager_ready && return 0
+      sleep 1
+    done
+  fi
+  sm_bin="$(find_termux_service_manager_binary || true)"
+  [ -n "$sm_bin" ] || return 1
+  mkdir -p "$HOME/.smallphoneai/logs" "$(dirname "$cfg")"
+  nohup "$sm_bin" serve --config "$cfg" --bind "$bind" > "$HOME/.smallphoneai/logs/service-manager.log" 2>&1 < /dev/null &
+  for _ in $(seq 1 20); do
+    termux_service_manager_ready && return 0
+    sleep 1
+  done
+  return 1
+}
+
+resolve_termux_service_manager_token() {
+  local token sm_bin cfg
+  token="${SERVICE_MANAGER_TOKEN:-${SMALLPHONE_SERVICE_MANAGER_TOKEN:-}}"
+  if [ -n "$token" ]; then
+    printf '%s\n' "$token"
+    return 0
+  fi
+  sm_bin="$(find_termux_service_manager_binary || true)"
+  cfg="$(termux_service_manager_config_path)"
+  if [ -n "$sm_bin" ]; then
+    "$sm_bin" token show --config "$cfg" 2>/dev/null | tr -d '\r\n' || true
+  fi
+}
+
 if is_termux && [ "${SMALLPHONEAI_HERMES_IN_UBUNTU:-1}" = "1" ]; then
   if command -v proot-distro >/dev/null 2>&1 && proot-distro login ubuntu -- true >/dev/null 2>&1; then
+    ensure_termux_service_manager_for_hermes || warn "Termux native service-manager 暂未就绪；Hermes 注册会在启动阶段重试。"
+    termux_sm_token="$(resolve_termux_service_manager_token || true)"
     payload_root_for_ubuntu="${SMALLPHONEAI_UBUNTU_HERMES_PAYLOAD_ROOT:-}"
     case "${SMALLPHONEAI_COMPONENT_SOURCE_MODE:-bundle}" in
       bundle|"")
@@ -184,8 +253,9 @@ if is_termux && [ "${SMALLPHONEAI_HERMES_IN_UBUNTU:-1}" = "1" ]; then
         SMALLPHONEAI_COMPONENTS_ALLOW_GIT_UPDATE="${SMALLPHONEAI_COMPONENTS_ALLOW_GIT_UPDATE:-0}" \
         SMALLPHONEAI_HERMES_DIR="${SMALLPHONEAI_HERMES_DIR:-}" \
         SERVICE_MANAGER_URL="${SERVICE_MANAGER_URL:-}" \
-        SERVICE_MANAGER_TOKEN="${SERVICE_MANAGER_TOKEN:-}" \
-        SMALLPHONE_SERVICE_MANAGER_TOKEN="${SMALLPHONE_SERVICE_MANAGER_TOKEN:-}" \
+        SERVICE_MANAGER_TOKEN="${SERVICE_MANAGER_TOKEN:-$termux_sm_token}" \
+        SMALLPHONE_SERVICE_MANAGER_TOKEN="${SMALLPHONE_SERVICE_MANAGER_TOKEN:-${SERVICE_MANAGER_TOKEN:-$termux_sm_token}}" \
+        SMALLPHONEAI_SERVICE_MANAGER_CONFIG_PATH="$(termux_service_manager_config_path)" \
         HERMES_WEBUI_PORT="${HERMES_WEBUI_PORT:-23084}" \
         HERMES_WEBUI_HOST="${HERMES_WEBUI_HOST:-127.0.0.1}" \
         bash -s < "$0"
@@ -336,9 +406,14 @@ service_manager_health_ready() {
 
 start_service_manager_for_registration() {
   local sm_bin="$1"
+  local sm_config_path="${SMALLPHONEAI_SERVICE_MANAGER_CONFIG_PATH:-${SERVICE_MANAGER_CONFIG_PATH:-$HOME/.config/openhouseai/service-manager/config.json}}"
+  if is_current_ubuntu && [ "${SMALLPHONEAI_ALLOW_PROOT_SERVICE_MANAGER_START:-0}" != "1" ]; then
+    warn "当前在 Ubuntu/proot 内，跳过启动 service-manager；请使用 Termux native 控制面：$service_manager_url"
+    return 1
+  fi
   mkdir -p "$HOME/.smallphoneai/logs"
   log "正在启动 service-manager 以注册 Hermes：$service_manager_bind"
-  nohup "$sm_bin" serve --bind "$service_manager_bind" > "$HOME/.smallphoneai/logs/service-manager.log" 2>&1 < /dev/null &
+  nohup "$sm_bin" serve --config "$sm_config_path" --bind "$service_manager_bind" > "$HOME/.smallphoneai/logs/service-manager.log" 2>&1 < /dev/null &
   for _ in $(seq 1 30); do
     if service_manager_health_ready; then
       return 0
@@ -352,10 +427,17 @@ ensure_service_manager_context() {
   local sm_bin
   local token
   sm_bin="$(find_service_manager_binary || true)"
-  [ -n "$sm_bin" ] || {
+  token="${SERVICE_MANAGER_TOKEN:-${SMALLPHONE_SERVICE_MANAGER_TOKEN:-}}"
+  if [ -z "$sm_bin" ]; then
+    if [ -n "$token" ] && service_manager_health_ready; then
+      export SERVICE_MANAGER_URL="$service_manager_url"
+      export SERVICE_MANAGER_TOKEN="$token"
+      export SMALLPHONE_SERVICE_MANAGER_TOKEN="${SMALLPHONE_SERVICE_MANAGER_TOKEN:-$token}"
+      return 0
+    fi
     warn "未找到 service-manager；Hermes 会写入组件 manifest，但跳过服务注册。"
     return 0
-  }
+  fi
   export PATH="$(dirname "$sm_bin"):$PATH"
   if ! service_manager_health_ready; then
     start_service_manager_for_registration "$sm_bin" || {
@@ -363,7 +445,6 @@ ensure_service_manager_context() {
       return 0
     }
   fi
-  token="${SERVICE_MANAGER_TOKEN:-${SMALLPHONE_SERVICE_MANAGER_TOKEN:-}}"
   if [ -z "$token" ]; then
     token="$("$sm_bin" token show 2>/dev/null | tr -d '\r\n' || true)"
   fi

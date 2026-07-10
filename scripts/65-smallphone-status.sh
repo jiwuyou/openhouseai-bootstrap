@@ -663,7 +663,7 @@ EOF
   exit 0
 fi
 
-if is_termux && [ "${SMALLPHONEAI_STATUS_IN_UBUNTU:-1}" = "1" ]; then
+if is_termux && [ "${SMALLPHONEAI_STATUS_IN_UBUNTU:-0}" = "1" ]; then
   if command -v proot-distro >/dev/null 2>&1 && proot-distro login ubuntu -- true >/dev/null 2>&1; then
     SMALLPHONEAI_STATUS_IN_UBUNTU=0 \
       proot-distro login ubuntu -- env \
@@ -729,7 +729,11 @@ esac
 
 calculate_health_check_state
 
-repo_root="${SMALLPHONEAI_COMPONENT_REPO_ROOT:-/root/smallphoneai-repos}"
+if is_termux; then
+  repo_root="${SMALLPHONEAI_COMPONENT_REPO_ROOT:-$HOME/smallphoneai-repos}"
+else
+  repo_root="${SMALLPHONEAI_COMPONENT_REPO_ROOT:-/root/smallphoneai-repos}"
+fi
 allow_dev_component_paths() {
   case "${SMALLPHONEAI_ALLOW_DEV_COMPONENT_PATHS:-0}" in
     1|true|TRUE|True|yes|YES|Yes|on|ON|On)

@@ -41,8 +41,105 @@ is_current_ubuntu() {
   [ -f /etc/os-release ] && grep -qi '^ID=ubuntu' /etc/os-release
 }
 
+termux_service_manager_config_path() {
+  local termux_home
+  termux_home="${OPENHOUSEAI_TERMUX_HOME:-$HOME}"
+  printf '%s\n' "${SMALLPHONEAI_SERVICE_MANAGER_CONFIG_PATH:-${SERVICE_MANAGER_CONFIG_PATH:-$termux_home/.config/openhouseai/service-manager/config.json}}"
+}
+
+find_termux_service_manager_binary() {
+  local candidate
+  if command -v service-manager >/dev/null 2>&1; then
+    command -v service-manager
+    return 0
+  fi
+  for candidate in \
+    "${PREFIX:-/data/data/com.termux/files/usr}/bin/service-manager" \
+    "$HOME/smallphoneai-repos/service-manager/service-manager" \
+    "$HOME/smallphoneai-repos/service-manager/target/release/service-manager" \
+    "$HOME/smallphoneai-repos/service-manager/target/debug/service-manager"; do
+    if [ -x "$candidate" ]; then
+      printf '%s\n' "$candidate"
+      return 0
+    fi
+  done
+  return 1
+}
+
+termux_service_manager_ready() {
+  local url="${SERVICE_MANAGER_URL:-http://${SMALLPHONEAI_SERVICE_MANAGER_BIND:-127.0.0.1:20087}}"
+  command -v curl >/dev/null 2>&1 || return 1
+  curl -fsS --max-time 2 "$url/api/v1/health" >/dev/null 2>&1 \
+    || curl -fsS --max-time 2 "$url/" >/dev/null 2>&1
+}
+
+ensure_termux_service_manager() {
+  local bind url cfg sm_bin
+  bind="${SMALLPHONEAI_SERVICE_MANAGER_BIND:-127.0.0.1:20087}"
+  url="${SERVICE_MANAGER_URL:-http://$bind}"
+  cfg="$(termux_service_manager_config_path)"
+
+  if termux_service_manager_ready; then
+    log "Termux native service-manager 已可访问：$url"
+    return 0
+  fi
+
+  if command -v sv >/dev/null 2>&1; then
+    log "正在通过 termux-services 拉起 service-manager。"
+    sv up service-manager >/dev/null 2>&1 || true
+    for _ in $(seq 1 10); do
+      termux_service_manager_ready && {
+        log "Termux native service-manager 已由 runit 拉起：$url"
+        return 0
+      }
+      sleep 1
+    done
+  fi
+
+  sm_bin="$(find_termux_service_manager_binary || true)"
+  if [ -z "$sm_bin" ]; then
+    warn "找不到 Termux native service-manager。请先运行：bash bootstrap.sh components"
+    return 1
+  fi
+
+  mkdir -p "$HOME/.smallphoneai/logs" "$(dirname "$cfg")"
+  log "正在 Termux native 后台启动 service-manager：$bind"
+  nohup "$sm_bin" serve --config "$cfg" --bind "$bind" > "$HOME/.smallphoneai/logs/service-manager.log" 2>&1 < /dev/null &
+  for _ in $(seq 1 30); do
+    termux_service_manager_ready && {
+      log "Termux native service-manager 已启动：$url"
+      return 0
+    }
+    sleep 1
+  done
+
+  warn "Termux native service-manager 未能启动。日志：$HOME/.smallphoneai/logs/service-manager.log"
+  return 1
+}
+
+resolve_termux_service_manager_token() {
+  local token sm_bin cfg
+  token="${SERVICE_MANAGER_TOKEN:-${SMALLPHONE_SERVICE_MANAGER_TOKEN:-}}"
+  if [ -n "$token" ]; then
+    printf '%s\n' "$token"
+    return 0
+  fi
+  sm_bin="$(find_termux_service_manager_binary || true)"
+  cfg="$(termux_service_manager_config_path)"
+  if [ -n "$sm_bin" ]; then
+    "$sm_bin" token show --config "$cfg" 2>/dev/null | tr -d '\r\n' || true
+  fi
+}
+
 if is_termux && [ "${SMALLPHONEAI_START_IN_UBUNTU:-1}" = "1" ]; then
   if command -v proot-distro >/dev/null 2>&1 && proot-distro login ubuntu -- true >/dev/null 2>&1; then
+    ensure_termux_service_manager || exit 1
+    termux_sm_token="$(resolve_termux_service_manager_token || true)"
+    if [ -z "$termux_sm_token" ]; then
+      warn "无法获取 Termux native service-manager token。"
+      exit 1
+    fi
+
     runtime_dir="${SMALLPHONEAI_TERMUX_RUNTIME_DIR:-$HOME/.smallphoneai/runtime}"
     runtime_log_dir="${SMALLPHONEAI_TERMUX_LOG_DIR:-$HOME/.smallphoneai/logs}"
     runtime_pid_file="$runtime_dir/ubuntu-runtime.pid"
@@ -78,9 +175,11 @@ if is_termux && [ "${SMALLPHONEAI_START_IN_UBUNTU:-1}" = "1" ]; then
         SMALLPHONEAI_SMALLPHONE_URL="${SMALLPHONEAI_SMALLPHONE_URL:-}" \
         SMALLPHONEAI_START_READY_TIMEOUT="${SMALLPHONEAI_START_READY_TIMEOUT:-}" \
         SMALLPHONEAI_UBUNTU_RUNTIME_KEEPALIVE=1 \
-        SERVICE_MANAGER_URL="${SERVICE_MANAGER_URL:-}" \
-        SERVICE_MANAGER_TOKEN="${SERVICE_MANAGER_TOKEN:-}" \
-        SMALLPHONE_SERVICE_MANAGER_TOKEN="${SMALLPHONE_SERVICE_MANAGER_TOKEN:-}" \
+        SMALLPHONEAI_REQUIRE_EXTERNAL_SERVICE_MANAGER=1 \
+        SMALLPHONEAI_SERVICE_MANAGER_CONFIG_PATH="$(termux_service_manager_config_path)" \
+        SERVICE_MANAGER_URL="${SERVICE_MANAGER_URL:-http://${SMALLPHONEAI_SERVICE_MANAGER_BIND:-127.0.0.1:20087}}" \
+        SERVICE_MANAGER_TOKEN="${SERVICE_MANAGER_TOKEN:-$termux_sm_token}" \
+        SMALLPHONE_SERVICE_MANAGER_TOKEN="${SMALLPHONE_SERVICE_MANAGER_TOKEN:-${SERVICE_MANAGER_TOKEN:-$termux_sm_token}}" \
         bash -s < "$0"
     ) >"$runtime_log" 2>&1 < /dev/null &
     runtime_pid=$!
@@ -245,6 +344,30 @@ find_service_manager() {
   return 1
 }
 
+service_manager_shim_dir=""
+ensure_service_manager_cli_for_registration() {
+  local token shim
+  if command -v service-manager >/dev/null 2>&1; then
+    return 0
+  fi
+  token="${SERVICE_MANAGER_TOKEN:-${SMALLPHONE_SERVICE_MANAGER_TOKEN:-}}"
+  [ -n "$token" ] || return 1
+  service_manager_shim_dir="$(mktemp -d "${TMPDIR:-/tmp}/smallphoneai-sm-shim.XXXXXX")"
+  shim="$service_manager_shim_dir/service-manager"
+  cat > "$shim" <<'SH'
+#!/usr/bin/env sh
+set -eu
+if [ "${1:-}" = "token" ] && [ "${2:-}" = "show" ]; then
+  printf '%s\n' "${SERVICE_MANAGER_TOKEN:-${SMALLPHONE_SERVICE_MANAGER_TOKEN:-}}"
+  exit 0
+fi
+printf '%s\n' "service-manager shim only supports: token show" >&2
+exit 2
+SH
+  chmod +x "$shim"
+  export PATH="$service_manager_shim_dir:$PATH"
+}
+
 is_service_manager_ready() {
   command -v curl >/dev/null 2>&1 || return 1
   curl -fsS --max-time 2 "$sm_url/api/v1/health" >/dev/null 2>&1 \
@@ -331,18 +454,35 @@ wait_for_final_readiness() {
 
 service_manager_bin="$(find_service_manager || true)"
 if [ -z "$service_manager_bin" ]; then
-  warn "找不到 service-manager。请先运行：bash bootstrap.sh components"
-  exit 2
+  if is_service_manager_ready && ensure_service_manager_cli_for_registration; then
+    log "使用外部 service-manager 控制面：$sm_url"
+  else
+    warn "找不到可用 service-manager CLI，且外部控制面不可用。请先运行：bash bootstrap.sh components"
+    exit 2
+  fi
+else
+  export PATH="$(dirname "$service_manager_bin"):$PATH"
 fi
-
-export PATH="$(dirname "$service_manager_bin"):$PATH"
 
 mkdir -p "$log_dir"
 if is_service_manager_ready; then
   log "service-manager 已可访问：$sm_url"
 else
+  if is_current_ubuntu && [ "${SMALLPHONEAI_REQUIRE_EXTERNAL_SERVICE_MANAGER:-0}" = "1" ]; then
+    warn "Ubuntu 内禁止启动 service-manager；请先修复 Termux native 控制面：$sm_url"
+    exit 1
+  fi
+  if [ -z "$service_manager_bin" ]; then
+    warn "service-manager 不可访问，且没有本地二进制可启动。"
+    exit 1
+  fi
   log "正在启动 service-manager：$bind"
-  nohup "$service_manager_bin" serve --bind "$bind" > "$log_dir/service-manager.log" 2>&1 < /dev/null &
+  service_manager_config_path="${SMALLPHONEAI_SERVICE_MANAGER_CONFIG_PATH:-${SERVICE_MANAGER_CONFIG_PATH:-}}"
+  if [ -n "$service_manager_config_path" ]; then
+    nohup "$service_manager_bin" serve --config "$service_manager_config_path" --bind "$bind" > "$log_dir/service-manager.log" 2>&1 < /dev/null &
+  else
+    nohup "$service_manager_bin" serve --bind "$bind" > "$log_dir/service-manager.log" 2>&1 < /dev/null &
+  fi
   for _ in $(seq 1 30); do
     if is_service_manager_ready; then
       log "service-manager 已启动：$sm_url"
@@ -388,7 +528,7 @@ fi
 
 sm_token="${SERVICE_MANAGER_TOKEN:-${SMALLPHONE_SERVICE_MANAGER_TOKEN:-}}"
 if [ -z "$sm_token" ]; then
-  sm_token="$("$service_manager_bin" token show 2>/dev/null | tr -d '\r\n' || true)"
+  sm_token="$(service-manager token show 2>/dev/null | tr -d '\r\n' || true)"
 fi
 
 if [ -z "$sm_token" ]; then
@@ -399,6 +539,9 @@ fi
 work_dir="$(mktemp -d "${TMPDIR:-/tmp}/smallphoneai-start.XXXXXX")"
 cleanup() {
   rm -rf "$work_dir" >/dev/null 2>&1 || true
+  if [ -n "$service_manager_shim_dir" ]; then
+    rm -rf "$service_manager_shim_dir" >/dev/null 2>&1 || true
+  fi
 }
 trap cleanup EXIT INT HUP TERM
 

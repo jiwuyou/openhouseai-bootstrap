@@ -122,8 +122,8 @@ configure_termux_main_repo
 log "正在执行 apt update"
 run_logged apt update
 
-log "正在执行 apt install -y proot-distro curl libcurl libngtcp2 libnghttp2 openssl ca-certificates"
-run_logged apt install -y proot-distro curl libcurl libngtcp2 libnghttp2 openssl ca-certificates
+log "正在执行 apt install -y proot-distro termux-services curl jq libcurl libngtcp2 libnghttp2 openssl ca-certificates"
+run_logged apt install -y proot-distro termux-services curl jq libcurl libngtcp2 libnghttp2 openssl ca-certificates
 
 if ! curl --version >/dev/null 2>&1; then
   log "curl 仍不可用，尝试完整升级 Termux 依赖。"

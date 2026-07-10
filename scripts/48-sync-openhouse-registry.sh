@@ -171,6 +171,7 @@ find_service_manager_binary() {
     return 0
   fi
   for candidate in \
+    "${PREFIX:-/data/data/com.termux/files/usr}/bin/service-manager" \
     "$HOME/.local/bin/service-manager" \
     "$service_manager_dir/service-manager" \
     "$service_manager_dir/target/release/service-manager" \
@@ -186,10 +187,12 @@ find_service_manager_binary() {
 resolve_service_manager_token() {
   local token="${SERVICE_MANAGER_TOKEN:-${SMALLPHONE_SERVICE_MANAGER_TOKEN:-}}"
   local sm_bin
+  local sm_config_path
   if [ -z "$token" ]; then
     sm_bin="$(find_service_manager_binary || true)"
     if [ -n "$sm_bin" ]; then
-      token="$("$sm_bin" token show 2>/dev/null | tr -d '\r\n' || true)"
+      sm_config_path="${SMALLPHONEAI_SERVICE_MANAGER_CONFIG_PATH:-${SERVICE_MANAGER_CONFIG_PATH:-$HOME/.config/openhouseai/service-manager/config.json}}"
+      token="$("$sm_bin" token show --config "$sm_config_path" 2>/dev/null | tr -d '\r\n' || true)"
     fi
   fi
   printf '%s\n' "$token"
@@ -358,7 +361,7 @@ fallback_sync_registry() {
   log "OpenHouseAI registry 已通过 bootstrap fallback 同步：$config_dir -> $termux_config_dir"
 }
 
-if is_termux && [ "${SMALLPHONEAI_SYNC_REGISTRY_IN_UBUNTU:-1}" = "1" ]; then
+if is_termux && [ "${SMALLPHONEAI_SYNC_REGISTRY_IN_UBUNTU:-0}" = "1" ]; then
   if command -v proot-distro >/dev/null 2>&1 && proot-distro login ubuntu -- true >/dev/null 2>&1; then
     log "正在 Ubuntu 内同步 OpenHouseAI registry 到 Termux canonical。"
     SMALLPHONEAI_SYNC_REGISTRY_IN_UBUNTU=0 \
