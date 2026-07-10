@@ -1,0 +1,223 @@
+{
+  "schemaVersion": 1,
+  "generatedAt": "2026-07-10T05:23:42Z",
+  "subjects": [
+    {
+      "id": "file-inbox",
+      "title": "File Inbox",
+      "kind": "file",
+      "summary": "Shared staging area for files opened with or shared to OpenHouse.",
+      "serviceRefs": [],
+      "entries": [
+        {
+          "type": "file",
+          "label": "Android inbox",
+          "path": "/storage/emulated/0/OpenHouse/Inbox"
+        }
+      ],
+      "locations": [
+        {
+          "runtime": "android",
+          "path": "/storage/emulated/0/OpenHouse/Inbox",
+          "purpose": "user-visible Android storage"
+        },
+        {
+          "runtime": "termux",
+          "path": "/data/data/com.termux/files/home/OpenHouse/Inbox",
+          "purpose": "Termux-native inbox projection"
+        },
+        {
+          "runtime": "ubuntu",
+          "path": "/root/OpenHouse/Inbox",
+          "purpose": "Ubuntu/proot inbox projection"
+        }
+      ],
+      "ai": {
+        "description": "Files from Android share/open-with flows should be staged here before AI processing. Tell users the Android, Termux, and Ubuntu paths when describing an uploaded file.",
+        "whenUnavailable": "Check whether the Android storage permission and projected inbox directories exist."
+      },
+      "checks": {
+        "afterServiceOk": [
+          {
+            "type": "pathExists",
+            "runtime": "android",
+            "path": "/storage/emulated/0/OpenHouse/Inbox",
+            "timeoutSeconds": 3
+          }
+        ]
+      }
+    },
+    {
+      "id": "openhouse-workspace",
+      "title": "OpenHouse Workspace",
+      "kind": "file",
+      "summary": "Native work partition with Android, Termux, and Ubuntu visible roots.",
+      "serviceRefs": [],
+      "entries": [
+        {
+          "type": "file",
+          "label": "Android workspace",
+          "path": "/storage/emulated/0/OpenHouse"
+        }
+      ],
+      "locations": [
+        {
+          "runtime": "android",
+          "path": "/storage/emulated/0/OpenHouse",
+          "purpose": "shared phone storage"
+        },
+        {
+          "runtime": "termux",
+          "path": "/data/data/com.termux/files/home/OpenHouse",
+          "purpose": "Termux-native workspace"
+        },
+        {
+          "runtime": "ubuntu",
+          "path": "/root/OpenHouse",
+          "purpose": "Ubuntu/proot workspace"
+        }
+      ],
+      "ai": {
+        "description": "Use this workspace when explaining where OpenHouse data lives across Android, Termux, and Ubuntu.",
+        "whenUnavailable": "Check storage permission and root directory projections. This subject has no service-manager service."
+      },
+      "checks": {
+        "afterServiceOk": [
+          {
+            "type": "pathExists",
+            "runtime": "android",
+            "path": "/storage/emulated/0/OpenHouse",
+            "timeoutSeconds": 3
+          },
+          {
+            "type": "pathExists",
+            "runtime": "ubuntu",
+            "path": "/root/OpenHouse",
+            "timeoutSeconds": 4
+          }
+        ]
+      }
+    },
+    {
+      "id": "pi-agent",
+      "title": "Pi Agent",
+      "kind": "runtime-http",
+      "summary": "OpenHouse main AI workbench and human-facing web entry.",
+      "serviceRefs": [
+        {
+          "id": "pi-agent",
+          "runtime": "termux",
+          "manager": "service-manager",
+          "home": "/data/data/com.termux/files/home",
+          "workingDirectory": "$HOME/smallphoneai-repos/pi-agent",
+          "workdir": "$HOME/smallphoneai-repos/pi-agent",
+          "command": "openhouse-pi-agent-sentinel",
+          "entryCommand": "openhouse-pi-agent-sentinel"
+        },
+        {
+          "id": "pi-web",
+          "runtime": "termux",
+          "manager": "service-manager",
+          "home": "/data/data/com.termux/files/home",
+          "workingDirectory": "$HOME/smallphoneai-repos/pi-web",
+          "workdir": "$HOME/smallphoneai-repos/pi-web",
+          "command": "openhouse-pi-web-start",
+          "entryCommand": "openhouse-pi-web-start"
+        }
+      ],
+      "entries": [
+        {
+          "type": "web",
+          "label": "Pi Agent Web",
+          "url": "http://127.0.0.1:30141/"
+        }
+      ],
+      "locations": [
+        {
+          "runtime": "termux",
+          "path": "/data/data/com.termux/files/home/smallphoneai-repos/pi-agent",
+          "purpose": "Termux native pi-agent payload and npm package install source"
+        },
+        {
+          "runtime": "termux",
+          "path": "/data/data/com.termux/files/home/smallphoneai-repos/pi-web",
+          "purpose": "Termux native pi-web payload install source"
+        },
+        {
+          "runtime": "termux",
+          "path": "/data/data/com.termux/files/home/.pi",
+          "purpose": "Termux native Pi Agent data, extensions, and runtime state"
+        },
+        {
+          "runtime": "ubuntu",
+          "user": "root",
+          "home": "/root",
+          "path": "$HOME/smallphoneai-repos/smallphone-active",
+          "workingDirectory": "$HOME/smallphoneai-repos/smallphone-active",
+          "workdir": "$HOME/smallphoneai-repos/smallphone-active",
+          "purpose": "Ubuntu AI workbench and compatibility/fallback repo; root is only the first-install default user, not the meaning of runtime=ubuntu"
+        }
+      ],
+      "ai": {
+        "description": "Pi Agent is the primary OpenHouse AI workbench. Its service state is controlled by service-manager through the pi-web service id.",
+        "whenUnavailable": "First inspect service-manager status and logs for pi-agent/pi-web. If the services are running, run openhouse-system check pi-agent to probe the web endpoint and declared paths."
+      },
+      "checks": {
+        "serviceTimeoutSeconds": 5,
+        "afterServiceOk": [
+          {
+            "type": "http",
+            "url": "http://127.0.0.1:30141/",
+            "timeoutSeconds": 4
+          },
+          {
+            "type": "pathExists",
+            "runtime": "termux",
+            "path": "/data/data/com.termux/files/home/smallphoneai-repos/pi-agent",
+            "timeoutSeconds": 4
+          },
+          {
+            "type": "pathExists",
+            "runtime": "termux",
+            "path": "/data/data/com.termux/files/home/smallphoneai-repos/pi-web",
+            "timeoutSeconds": 4
+          }
+        ]
+      }
+    },
+    {
+      "id": "service-control",
+      "title": "Service Control",
+      "kind": "runtime-http",
+      "summary": "Local service-manager control surface for service status, lifecycle actions, and logs.",
+      "serviceRefs": [],
+      "entries": [
+        {
+          "type": "web",
+          "label": "service-manager",
+          "url": "http://127.0.0.1:20087/"
+        }
+      ],
+      "locations": [
+        {
+          "runtime": "termux",
+          "path": "/data/data/com.termux/files/home/.config/openhouseai/service-manager/config.json",
+          "purpose": "OpenHouse service-manager config and token"
+        }
+      ],
+      "ai": {
+        "description": "service-manager is the standing service control layer. It answers service status, lifecycle, and logs for explicit service ids; it does not infer runtime or perform subject endpoint/file/skill checks.",
+        "whenUnavailable": "Repair the Termux native service-manager control plane before using higher-level subject checks."
+      },
+      "checks": {
+        "afterServiceOk": [
+          {
+            "type": "http",
+            "url": "http://127.0.0.1:20087/api/v1/health",
+            "timeoutSeconds": 3
+          }
+        ]
+      }
+    }
+  ]
+}

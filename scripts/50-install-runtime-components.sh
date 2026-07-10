@@ -9,10 +9,24 @@ warn() {
   printf '[SmallPhoneAI] WARN: %s\n' "$*" >&2
 }
 
+ensure_tmpdir() {
+  if [ -z "${TMPDIR:-}" ]; then
+    if [ -n "${PREFIX:-}" ] && [ -d "${PREFIX:-}/tmp" ]; then
+      TMPDIR="$PREFIX/tmp"
+    else
+      TMPDIR="${HOME:-.}/.tmp"
+    fi
+    export TMPDIR
+  fi
+  mkdir -p "$TMPDIR"
+}
+
 run_logged() {
   log "+ $*"
   "$@"
 }
+
+ensure_tmpdir
 
 is_termux() {
   [ -n "${PREFIX:-}" ] && [ -d "${PREFIX:-}/bin" ] && [ -d "/data/data/com.termux/files" ]
@@ -53,6 +67,12 @@ normalize_bootstrap_target() {
     hermes-agent|hermes-webui)
       printf 'hermes'
       ;;
+    pi|pi-agent)
+      printf 'pi-agent'
+      ;;
+    pi-web)
+      printf 'pi-web'
+      ;;
     *)
       printf '%s' "$1"
       ;;
@@ -83,15 +103,45 @@ bootstrap_target_requested() {
   return 1
 }
 
-bootstrap_targets_without_service_manager() {
-  local rest item normalized out
+append_csv() {
+  local current="$1"
+  local item="$2"
+  if [ -z "$item" ]; then
+    printf '%s\n' "$current"
+  elif [ -z "$current" ]; then
+    printf '%s\n' "$item"
+  else
+    printf '%s,%s\n' "$current" "$item"
+  fi
+}
+
+openhouse_pi_runtime() {
+  local runtime="${OPENHOUSE_PI_RUNTIME:-${SMALLPHONEAI_PI_RUNTIME:-termux}}"
+  runtime="$(printf '%s' "$runtime" | tr '[:upper:]' '[:lower:]')"
+  case "$runtime" in
+    ubuntu|proot|ubuntu-proot)
+      printf 'ubuntu'
+      ;;
+    *)
+      printf 'termux'
+      ;;
+  esac
+}
+
+default_component_targets() {
+  printf '%s\n' "service-manager,pi-agent,pi-web,cc-connect,smallphone,hermes"
+}
+
+bootstrap_targets_for_runtime() {
+  local wanted_runtime="$1"
+  local rest item normalized out pi_runtime
   rest="${SMALLPHONEAI_COMPONENT_TARGETS:-}"
   if [ -z "$rest" ]; then
-    printf '%s\n' "cc-connect,smallphone,hermes"
-    return 0
+    rest="$(default_component_targets)"
   fi
 
   out=""
+  pi_runtime="$(openhouse_pi_runtime)"
   while [ -n "$rest" ]; do
     case "$rest" in
       *,*)
@@ -105,12 +155,24 @@ bootstrap_targets_without_service_manager() {
     esac
     normalized="$(normalize_bootstrap_target "$item")"
     [ -n "$normalized" ] || continue
-    case "$normalized" in
-      service-manager|openhouse-system)
-        continue
-        ;;
-    esac
-    out="${out:+$out,}$normalized"
+    if [ "$wanted_runtime" = "termux" ]; then
+      case "$normalized" in
+        pi-agent|pi-web)
+          [ "$pi_runtime" = "termux" ] && out="$(append_csv "$out" "$normalized")"
+          ;;
+      esac
+    else
+      case "$normalized" in
+        service-manager|openhouse-system)
+          ;;
+        pi-agent|pi-web)
+          [ "$pi_runtime" = "ubuntu" ] && out="$(append_csv "$out" "$normalized")"
+          ;;
+        *)
+          out="$(append_csv "$out" "$normalized")"
+          ;;
+      esac
+    fi
   done
   printf '%s\n' "$out"
 }
@@ -121,19 +183,48 @@ termux_service_manager_config_path() {
   printf '%s\n' "${SMALLPHONEAI_SERVICE_MANAGER_CONFIG_PATH:-${SERVICE_MANAGER_CONFIG_PATH:-$termux_home/.config/openhouseai/service-manager/config.json}}"
 }
 
+component_binary_current_env_executable() {
+  local payload_name="$1"
+  local binary="$2"
+
+  [ -f "$binary" ] && [ -x "$binary" ] || return 1
+
+  case "$payload_name" in
+    service-manager)
+      "$binary" --version >/dev/null 2>&1
+      ;;
+    openhouse-connect)
+      "$binary" --version >/dev/null 2>&1 || "$binary" --help >/dev/null 2>&1
+      ;;
+    *)
+      return 1
+      ;;
+  esac
+}
+
+service_manager_binary_current_env_executable() {
+  component_binary_current_env_executable service-manager "$1"
+}
+
 find_termux_service_manager_binary() {
   local candidate
   if command -v service-manager >/dev/null 2>&1; then
-    command -v service-manager
-    return 0
+    candidate="$(command -v service-manager)"
+    if service_manager_binary_current_env_executable "$candidate"; then
+      printf '%s\n' "$candidate"
+      return 0
+    fi
+    warn "发现 service-manager 但当前 Termux 环境不可执行，将忽略并继续查找 payload/local binary：$candidate"
   fi
   for candidate in \
     "${PREFIX:-/data/data/com.termux/files/usr}/bin/service-manager" \
     "$HOME/smallphoneai-repos/service-manager/service-manager" \
     "$HOME/smallphoneai-repos/service-manager/target/release/service-manager"; do
-    if [ -x "$candidate" ]; then
+    if service_manager_binary_current_env_executable "$candidate"; then
       printf '%s\n' "$candidate"
       return 0
+    elif [ -e "$candidate" ]; then
+      warn "发现 service-manager 但当前环境不可执行，将等待 payload/local 刷新：$candidate"
     fi
   done
   return 1
@@ -191,7 +282,8 @@ resolve_termux_service_manager_token() {
 }
 
 if is_termux && [ "${SMALLPHONEAI_RUNTIME_COMPONENTS_IN_UBUNTU:-1}" = "1" ]; then
-  ubuntu_targets="$(bootstrap_targets_without_service_manager)"
+  termux_pi_targets="$(bootstrap_targets_for_runtime termux)"
+  ubuntu_targets="$(bootstrap_targets_for_runtime ubuntu)"
   native_token="${SERVICE_MANAGER_TOKEN:-${SMALLPHONE_SERVICE_MANAGER_TOKEN:-}}"
   native_config="$(termux_service_manager_config_path)"
 
@@ -211,9 +303,21 @@ if is_termux && [ "${SMALLPHONEAI_RUNTIME_COMPONENTS_IN_UBUNTU:-1}" = "1" ]; the
       bash -s < "$0"
     start_termux_service_manager_for_registration || warn "Termux native service-manager 暂未就绪；业务组件会在启动阶段再次刷新注册。"
     native_token="$(resolve_termux_service_manager_token || true)"
-  elif [ -n "$ubuntu_targets" ]; then
+  elif [ -n "$ubuntu_targets" ] || [ -n "$termux_pi_targets" ]; then
     start_termux_service_manager_for_registration || warn "Termux native service-manager 暂未就绪；业务组件可能只能完成安装/检查，注册会在启动阶段重试。"
     native_token="$(resolve_termux_service_manager_token || true)"
+  fi
+
+  if [ -n "$termux_pi_targets" ]; then
+    log "正在 Termux native 安装、检查并注册 pi 常驻组件：$termux_pi_targets"
+    SMALLPHONEAI_RUNTIME_COMPONENTS_IN_UBUNTU=0 \
+      SMALLPHONEAI_COMPONENT_TARGETS="$termux_pi_targets" \
+      SMALLPHONEAI_SERVICE_MANAGER_CONFIG_PATH="$native_config" \
+      SERVICE_MANAGER_CONFIG_PATH="$native_config" \
+      SERVICE_MANAGER_URL="${SERVICE_MANAGER_URL:-http://${SMALLPHONEAI_SERVICE_MANAGER_BIND:-127.0.0.1:20087}}" \
+      SERVICE_MANAGER_TOKEN="${SERVICE_MANAGER_TOKEN:-$native_token}" \
+      SMALLPHONE_SERVICE_MANAGER_TOKEN="${SMALLPHONE_SERVICE_MANAGER_TOKEN:-${SERVICE_MANAGER_TOKEN:-$native_token}}" \
+      bash -s < "$0"
   fi
 
   if [ -z "$ubuntu_targets" ]; then
@@ -222,10 +326,15 @@ if is_termux && [ "${SMALLPHONEAI_RUNTIME_COMPONENTS_IN_UBUNTU:-1}" = "1" ]; the
   fi
 
   if command -v proot-distro >/dev/null 2>&1 && proot-distro login ubuntu -- true >/dev/null 2>&1; then
+    ubuntu_runtime_home="${SMALLPHONEAI_UBUNTU_HOME:-${OPENHOUSEAI_UBUNTU_HOME:-/root}}"
+    ubuntu_repo_root="${SMALLPHONEAI_UBUNTU_COMPONENT_REPO_ROOT:-${OPENHOUSEAI_UBUNTU_COMPONENT_REPO_ROOT:-$ubuntu_runtime_home/smallphoneai-repos}}"
     log "正在 Ubuntu 内安装、检查并注册业务组件：$ubuntu_targets"
     SMALLPHONEAI_RUNTIME_COMPONENTS_IN_UBUNTU=0 \
       proot-distro login ubuntu -- env \
-        SMALLPHONEAI_COMPONENT_REPO_ROOT="${SMALLPHONEAI_COMPONENT_REPO_ROOT:-/root/smallphoneai-repos}" \
+        HOME="$ubuntu_runtime_home" \
+        SMALLPHONEAI_UBUNTU_HOME="$ubuntu_runtime_home" \
+        OPENHOUSEAI_UBUNTU_HOME="$ubuntu_runtime_home" \
+        SMALLPHONEAI_COMPONENT_REPO_ROOT="${SMALLPHONEAI_COMPONENT_REPO_ROOT:-$ubuntu_repo_root}" \
         SMALLPHONEAI_OFFLINE_PAYLOAD_DIR="${SMALLPHONEAI_OFFLINE_PAYLOAD_DIR:-${SMALLPHONEAI_BUNDLED_PAYLOAD_ROOT:-$HOME/.smallphoneai-bootstrap/apk-assets/openhouse/product-payloads}}" \
         SMALLPHONEAI_BUNDLED_PAYLOAD_ROOT="${SMALLPHONEAI_BUNDLED_PAYLOAD_ROOT:-${SMALLPHONEAI_OFFLINE_PAYLOAD_DIR:-$HOME/.smallphoneai-bootstrap/apk-assets/openhouse/product-payloads}}" \
         SMALLPHONEAI_COMPONENT_SOURCE_MODE="${SMALLPHONEAI_COMPONENT_SOURCE_MODE:-bundle}" \
@@ -233,6 +342,8 @@ if is_termux && [ "${SMALLPHONEAI_RUNTIME_COMPONENTS_IN_UBUNTU:-1}" = "1" ]; the
         SMALLPHONEAI_COMPONENTS_AUTO_CLONE="${SMALLPHONEAI_COMPONENTS_AUTO_CLONE:-0}" \
         SMALLPHONEAI_COMPONENTS_STRICT="${SMALLPHONEAI_COMPONENTS_STRICT:-1}" \
         SMALLPHONEAI_COMPONENT_TARGETS="$ubuntu_targets" \
+        OPENHOUSE_PI_RUNTIME="${OPENHOUSE_PI_RUNTIME:-${SMALLPHONEAI_PI_RUNTIME:-termux}}" \
+        SMALLPHONEAI_PI_RUNTIME="${SMALLPHONEAI_PI_RUNTIME:-${OPENHOUSE_PI_RUNTIME:-termux}}" \
         SMALLPHONEAI_FORCE_PAYLOAD_REFRESH="${SMALLPHONEAI_FORCE_PAYLOAD_REFRESH:-0}" \
         SMALLPHONEAI_SERVICE_MANAGER_DIR="" \
         SMALLPHONEAI_SERVICE_MANAGER_CONFIG_PATH="$native_config" \
@@ -362,7 +473,7 @@ install_default_subjects() {
   fi
 
   install_default_subject_file "pi-agent.json" <<'JSON'
-{"id":"pi-agent","title":"Pi Agent","kind":"runtime-http","summary":"OpenHouse main AI workbench and human-facing web entry.","serviceRefs":[{"id":"pi-web","runtime":"ubuntu","manager":"service-manager"}],"entries":[{"type":"web","label":"Pi Agent Web","url":"http://127.0.0.1:30141/"}],"locations":[{"runtime":"ubuntu","path":"/root/smallphoneai-repos/smallphone-active","purpose":"business application repo"}],"ai":{"description":"Pi Agent is the primary OpenHouse AI workbench. Its service state is controlled by service-manager through the pi-web service id.","whenUnavailable":"First inspect service-manager status and logs for pi-web. If pi-web is running, run openhouse-system check pi-agent."},"checks":{"serviceTimeoutSeconds":5,"afterServiceOk":[{"type":"http","url":"http://127.0.0.1:30141/","timeoutSeconds":4},{"type":"pathExists","runtime":"ubuntu","path":"/root/smallphoneai-repos/smallphone-active","timeoutSeconds":4}]}}
+{"id":"pi-agent","title":"Pi Agent","kind":"runtime-http","summary":"OpenHouse main AI workbench and human-facing web entry.","serviceRefs":[{"id":"pi-agent","runtime":"termux","manager":"service-manager","home":"/data/data/com.termux/files/home","workingDirectory":"$HOME/smallphoneai-repos/pi-agent","workdir":"$HOME/smallphoneai-repos/pi-agent","command":"openhouse-pi-agent-sentinel","entryCommand":"openhouse-pi-agent-sentinel"},{"id":"pi-web","runtime":"termux","manager":"service-manager","home":"/data/data/com.termux/files/home","workingDirectory":"$HOME/smallphoneai-repos/pi-web","workdir":"$HOME/smallphoneai-repos/pi-web","command":"openhouse-pi-web-start","entryCommand":"openhouse-pi-web-start"}],"entries":[{"type":"web","label":"Pi Agent Web","url":"http://127.0.0.1:30141/"}],"locations":[{"runtime":"termux","path":"/data/data/com.termux/files/home/smallphoneai-repos/pi-agent","purpose":"Termux native pi-agent payload and npm package install source"},{"runtime":"termux","path":"/data/data/com.termux/files/home/smallphoneai-repos/pi-web","purpose":"Termux native pi-web payload install source"},{"runtime":"termux","path":"/data/data/com.termux/files/home/.pi","purpose":"Termux native Pi Agent data, extensions, and runtime state"},{"runtime":"ubuntu","user":"root","home":"/root","path":"$HOME/smallphoneai-repos/smallphone-active","workingDirectory":"$HOME/smallphoneai-repos/smallphone-active","workdir":"$HOME/smallphoneai-repos/smallphone-active","purpose":"Ubuntu AI workbench and compatibility/fallback repo; root is only the first-install default user, not the meaning of runtime=ubuntu"}],"ai":{"description":"Pi Agent is the primary OpenHouse AI workbench. Its service state is controlled by service-manager through the pi-web service id.","whenUnavailable":"First inspect service-manager status and logs for pi-agent/pi-web. If the services are running, run openhouse-system check pi-agent."},"checks":{"serviceTimeoutSeconds":5,"afterServiceOk":[{"type":"http","url":"http://127.0.0.1:30141/","timeoutSeconds":4},{"type":"pathExists","runtime":"termux","path":"/data/data/com.termux/files/home/smallphoneai-repos/pi-agent","timeoutSeconds":4},{"type":"pathExists","runtime":"termux","path":"/data/data/com.termux/files/home/smallphoneai-repos/pi-web","timeoutSeconds":4}]}}
 JSON
   install_default_subject_file "file-inbox.json" <<'JSON'
 {"id":"file-inbox","title":"File Inbox","kind":"file","summary":"Shared staging area for files opened with or shared to OpenHouse.","serviceRefs":[],"entries":[{"type":"file","label":"Android inbox","path":"/storage/emulated/0/OpenHouse/Inbox"}],"locations":[{"runtime":"android","path":"/storage/emulated/0/OpenHouse/Inbox","purpose":"user-visible Android storage"},{"runtime":"termux","path":"/data/data/com.termux/files/home/OpenHouse/Inbox","purpose":"Termux-native inbox projection"},{"runtime":"ubuntu","path":"/root/OpenHouse/Inbox","purpose":"Ubuntu/proot inbox projection"}],"ai":{"description":"Files from Android share/open-with flows should be staged here before AI processing.","whenUnavailable":"Check storage permission and projected inbox directories."},"checks":{"afterServiceOk":[{"type":"pathExists","runtime":"android","path":"/storage/emulated/0/OpenHouse/Inbox","timeoutSeconds":3}]}}
@@ -561,7 +672,7 @@ validate_component_targets() {
     [ -n "$item" ] || continue
     target="$(normalize_target "$item")"
     case "$target" in
-      openhouse-system|service-manager|cc-connect|smallphone|hermes)
+      openhouse-system|service-manager|pi-agent|pi-web|cc-connect|smallphone|hermes)
         ;;
       *)
         warn "未知组件目标：$item"
@@ -627,10 +738,11 @@ payload_dir_contains_executable() {
 
   case "$payload_name" in
     service-manager)
-      [ -x "$source/service-manager" ] || [ -x "$source/target/release/service-manager" ]
+      component_binary_current_env_executable "$payload_name" "$source/service-manager" \
+        || component_binary_current_env_executable "$payload_name" "$source/target/release/service-manager"
       ;;
     openhouse-connect)
-      [ -x "$source/cc-connect" ]
+      component_binary_current_env_executable "$payload_name" "$source/cc-connect"
       ;;
     *)
       return 1
@@ -707,9 +819,147 @@ payload_dir_needs_refresh() {
         && [ -f "$source/openhouse/capabilities.json" ] \
         || return 0
       ;;
+    pi-agent)
+      [ -f "$source/scripts/register-service.sh" ] || return 0
+      if [ "$(openhouse_pi_runtime)" = "termux" ] && is_termux; then
+        [ -f "$source/scripts/install.sh" ] \
+          && grep -Fq 'patch_termux_node_entrypoints()' "$source/scripts/install.sh" \
+          || return 0
+        [ -f "$source/bin/openhouse-pi-agent-sentinel" ] \
+          && sed -n '1p' "$source/bin/openhouse-pi-agent-sentinel" | grep -Fq '/data/data/com.termux/files/usr/bin/env sh' \
+          || return 0
+      fi
+      ;;
+    pi-web)
+      [ -f "$source/scripts/register-service.sh" ] || return 0
+      if [ "$(openhouse_pi_runtime)" = "termux" ] && is_termux; then
+        [ -f "$source/bin/openhouse-pi-web-start" ] \
+          && sed -n '1p' "$source/bin/openhouse-pi-web-start" | grep -Fq '/data/data/com.termux/files/usr/bin/env sh' \
+          || return 0
+      fi
+      ;;
   esac
 
   return 1
+}
+
+sed_escape_replacement() {
+  printf '%s' "$1" | sed 's/[\/&]/\\&/g'
+}
+
+patch_termux_script_shebang() {
+  local file="$1"
+  local interpreter="$2"
+  local termux_prefix="$3"
+
+  [ -f "$file" ] || return 0
+  case "$(sed -n '1p' "$file" 2>/dev/null || true)" in
+    '#!'*)
+      sed -i "1s|^#!.*|#!$termux_prefix/bin/env $interpreter|" "$file" || true
+      ;;
+  esac
+}
+
+patch_termux_pi_agent_install_script() {
+  local file="$1"
+  local tmp
+
+  [ -f "$file" ] || return 0
+  if ! grep -Fq 'patch_termux_node_entrypoints()' "$file"; then
+    tmp="$file.tmp.$$"
+    awk '
+      /^main\(\) \{/ && inserted == 0 {
+        print ""
+        print "patch_termux_node_entrypoints() {"
+        print "  termux_env=\"${PREFIX:-/data/data/com.termux/files/usr}/bin/env\""
+        print "  [ -x \"$termux_env\" ] || return 0"
+        print "  for entry in \"$GLOBAL_PREFIX/bin/pi\" \"$GLOBAL_PREFIX/bin/pi-ai\"; do"
+        print "    [ -e \"$entry\" ] || continue"
+        print "    target=\"$(readlink -f \"$entry\" 2>/dev/null || true)\""
+        print "    [ -n \"$target\" ] || target=\"$entry\""
+        print "    [ -f \"$target\" ] || continue"
+        print "    sed -n \"1p\" \"$target\" | grep -Eq \"^#!/usr/bin/env node|^#!.* node\" || continue"
+        print "    sed -i \"1s|^#!.*|#!$termux_env node|\" \"$target\" || true"
+        print "  done"
+        print "}"
+        print ""
+        inserted = 1
+      }
+      { print }
+    ' "$file" > "$tmp" && mv "$tmp" "$file"
+    chmod +x "$file" || true
+  fi
+
+  if ! grep -Eq '^[[:space:]]*patch_termux_node_entrypoints[[:space:]]*$' "$file"; then
+    sed -i '/^[[:space:]]*install_pi_cli[[:space:]]*$/a\  patch_termux_node_entrypoints' "$file" || true
+  fi
+}
+
+patch_pi_payload_for_termux() {
+  local payload_name="$1"
+  local dir="$2"
+  local termux_home termux_prefix escaped_home file interpreter
+
+  [ "$(openhouse_pi_runtime)" = "termux" ] || return 0
+  is_termux || return 0
+  case "$payload_name" in
+    pi-agent|pi-web)
+      ;;
+    *)
+      return 0
+      ;;
+  esac
+
+  termux_home="${OPENHOUSEAI_TERMUX_HOME:-$HOME}"
+  termux_prefix="${OPENHOUSEAI_TERMUX_PREFIX:-${PREFIX:-/data/data/com.termux/files/usr}}"
+  escaped_home="$(sed_escape_replacement "$termux_home")"
+  log "$payload_name: 正在适配 APK payload 到 Termux native 路径：$termux_home"
+
+  for file in \
+    "$dir/scripts/install.sh" \
+    "$dir/scripts/check.sh" \
+    "$dir/scripts/register-service.sh" \
+    "$dir/bin/openhouse-pi-agent-sentinel" \
+    "$dir/bin/openhouse-pi-web-start"; do
+    [ -f "$file" ] || continue
+    sed -i "s#/root#$escaped_home#g" "$file"
+    sed -i "s#/usr/local/bin:/usr/local/sbin:/usr/sbin:/usr/bin:/sbin:/bin:/system/bin:/system/xbin:${termux_prefix}/bin#${termux_prefix}/bin:/system/bin:/system/xbin#g" "$file" || true
+    sed -i "s#/usr/local/bin:/usr/local/sbin:/usr/sbin:/usr/bin:/sbin:/bin:${termux_prefix}/bin#${termux_prefix}/bin:/system/bin:/system/xbin#g" "$file" || true
+    sed -i "s#/usr/local/bin:/usr/local/sbin:/usr/sbin:/usr/bin:/sbin:/bin#${termux_prefix}/bin:/system/bin:/system/xbin#g" "$file" || true
+    case "$file" in
+      */scripts/*.sh)
+        interpreter="bash"
+        ;;
+      *)
+        interpreter="sh"
+        ;;
+    esac
+    patch_termux_script_shebang "$file" "$interpreter" "$termux_prefix"
+  done
+
+  if [ "$payload_name" = "pi-agent" ]; then
+    patch_termux_pi_agent_install_script "$dir/scripts/install.sh"
+  fi
+}
+
+ensure_termux_node_for_pi() {
+  local major
+  [ "$(openhouse_pi_runtime)" = "termux" ] || return 0
+  is_termux || return 0
+  if ! command -v node >/dev/null 2>&1 || ! command -v npm >/dev/null 2>&1; then
+    warn "pi-agent/pi-web 默认运行在 Termux native，但 node/npm 不可用；请先运行：bash bootstrap.sh termux-node"
+    return 1
+  fi
+  major="$(node -p 'process.versions.node.split(".")[0]' 2>/dev/null || printf 0)"
+  case "$major" in
+    ''|*[!0-9]*)
+      major=0
+      ;;
+  esac
+  if [ "$major" -lt 24 ]; then
+    warn "pi-agent/pi-web 需要 Termux Node.js 24 LTS（major >= 24），当前为 $(node -v 2>/dev/null || printf unknown)；请先运行：bash bootstrap.sh termux-node"
+    return 1
+  fi
 }
 
 validate_payload_source() {
@@ -743,7 +993,7 @@ validate_payload_source() {
     if required_payload_executable "$payload_name" >/dev/null; then
       required_description="$(required_payload_executable_description "$payload_name")"
       if ! payload_dir_contains_executable "$source" "$payload_name"; then
-        warn "$name: APK payload directory must contain executable $required_description: $source"
+        warn "$name: APK payload directory must contain current-environment executable $required_description: $source"
         return 1
       fi
     fi
@@ -863,7 +1113,7 @@ install_payload_if_needed() {
       log "$name: APK payload 刷新已开启，将从当前 APK bundle 覆盖刷新：$dir"
     elif required_payload_executable "$payload_name" >/dev/null \
       && ! payload_dir_contains_executable "$dir" "$payload_name"; then
-      log "$name: 已存在安装目录但缺少 APK bundle 必需二进制，将从 payload 刷新：$dir"
+      log "$name: 已存在安装目录但缺少或无法运行 APK bundle 必需二进制，将从 payload 刷新：$dir"
     elif payload_dir_needs_refresh "$dir" "$payload_name"; then
       log "$name: 已存在安装目录但组件脚本不是当前 APK bundle 合同，将从 payload 刷新：$dir"
     else
@@ -872,7 +1122,7 @@ install_payload_if_needed() {
     fi
   fi
 
-  log "$name: 从 APK-bundled payload 安装到 $dir"
+  log "$name: 从 APK-bundled payload 安装到 $dir（source: $source）"
   if [ -d "$source" ]; then
     copy_payload_dir "$source" "$dir"
   else
@@ -945,7 +1195,7 @@ local_component_binary_path() {
   case "$payload_name" in
     service-manager)
       for candidate in "$dir/service-manager" "$dir/target/release/service-manager"; do
-        if [ -f "$candidate" ] && [ -x "$candidate" ]; then
+        if component_binary_current_env_executable "$payload_name" "$candidate"; then
           printf '%s\n' "$candidate"
           return 0
         fi
@@ -953,11 +1203,9 @@ local_component_binary_path() {
       ;;
     openhouse-connect)
       candidate="$dir/cc-connect"
-      if [ -f "$candidate" ] && [ -x "$candidate" ]; then
-        if "$candidate" --version >/dev/null 2>&1 || "$candidate" --help >/dev/null 2>&1; then
-          printf '%s\n' "$candidate"
-          return 0
-        fi
+      if component_binary_current_env_executable "$payload_name" "$candidate"; then
+        printf '%s\n' "$candidate"
+        return 0
       fi
       ;;
     *)
@@ -982,7 +1230,7 @@ validate_bundle_local_install_source() {
   fi
 
   if ! local_binary="$(local_component_binary_path "$payload_name" "$dir")"; then
-    warn "$name: bundle 模式要求安装目录包含可执行 $required_binary；拒绝运行 scripts/install.sh 以避免 GitHub/npm/go fallback：$dir"
+    warn "$name: bundle 模式要求安装目录包含当前环境可执行的 $required_binary；拒绝运行 scripts/install.sh 以避免 GitHub/npm/go fallback：$dir"
     return 1
   fi
 
@@ -996,6 +1244,7 @@ run_repo_script_command() {
   local local_binary
   local sm_config_path
   local sm_install_service
+  local sm_token
 
   case "$component_source_mode:$payload_name:$script" in
     bundle:service-manager:scripts/install.sh)
@@ -1008,6 +1257,8 @@ run_repo_script_command() {
       else
         sm_install_service="0"
       fi
+      log "service-manager: 使用 local payload binary 安装：$local_binary"
+      log "service-manager: 安装目标 PATH 将由子仓库 install.sh 处理，配置文件：$sm_config_path"
       run_logged env \
         SMALLPHONEAI_OFFLINE_INSTALL=1 \
         SMALLPHONEAI_LOCAL_INSTALL=1 \
@@ -1015,7 +1266,7 @@ run_repo_script_command() {
         BIND="${SMALLPHONEAI_SERVICE_MANAGER_BIND:-127.0.0.1:20087}" \
         INSTALL_SERVICE="$sm_install_service" \
         SERVICE_MANAGER_INSTALL_MODE=local \
-        "./$script" "$local_binary"
+        bash "./$script" "$local_binary"
       ;;
     bundle:openhouse-connect:scripts/install.sh)
       run_logged env \
@@ -1024,23 +1275,34 @@ run_repo_script_command() {
         CC_CONNECT_INSTALL_MODE=local \
         CC_CONNECT_LOCAL_INSTALL=1 \
         CC_CONNECT_OFFLINE_INSTALL=1 \
-        "./$script"
+        bash "./$script"
       ;;
     bundle:smallphone:scripts/install.sh)
       run_logged env \
         SMALLPHONEAI_OFFLINE_INSTALL=1 \
         SMALLPHONEAI_LOCAL_INSTALL=1 \
         SMALLPHONE_SKIP_DEP_INSTALL=1 \
-        "./$script"
+        bash "./$script"
       ;;
     bundle:hermes:openhouse/install.sh)
       run_logged env \
         SMALLPHONEAI_OFFLINE_INSTALL=1 \
         SMALLPHONEAI_LOCAL_INSTALL=1 \
-        "./$script"
+        bash "./$script"
+      ;;
+    bundle:pi-agent:scripts/register-service.sh|bundle:pi-web:scripts/register-service.sh)
+      sm_token="${SERVICE_MANAGER_TOKEN:-${SMALLPHONE_SERVICE_MANAGER_TOKEN:-}}"
+      if [ -z "$sm_token" ] && is_termux; then
+        sm_token="$(resolve_termux_service_manager_token || true)"
+      fi
+      run_logged env \
+        SERVICE_MANAGER_URL="${SERVICE_MANAGER_URL:-http://${SMALLPHONEAI_SERVICE_MANAGER_BIND:-127.0.0.1:20087}}" \
+        SERVICE_MANAGER_TOKEN="$sm_token" \
+        SMALLPHONE_SERVICE_MANAGER_TOKEN="${SMALLPHONE_SERVICE_MANAGER_TOKEN:-$sm_token}" \
+        bash "./$script"
       ;;
     *)
-      run_logged "./$script"
+      run_logged bash "./$script"
       ;;
   esac
 }
@@ -1088,6 +1350,7 @@ run_component() {
     fi
     return 0
   fi
+  patch_pi_payload_for_termux "$payload_name" "$dir"
 
   if ! validate_bundle_local_install_source "$name" "$payload_name" "$dir"; then
     if [ "$required" = "1" ]; then
@@ -1109,6 +1372,8 @@ run_component() {
 }
 
 service_manager_dir="${SMALLPHONEAI_SERVICE_MANAGER_DIR:-$(default_path service-manager)}"
+pi_agent_dir="${OPENHOUSE_PI_AGENT_DIR:-${SMALLPHONEAI_PI_AGENT_DIR:-$(default_path pi-agent)}}"
+pi_web_dir="${OPENHOUSE_PI_WEB_DIR:-${SMALLPHONEAI_PI_WEB_DIR:-$(default_path pi-web)}}"
 cc_connect_dir="${SMALLPHONEAI_CC_CONNECT_DIR:-$(default_path openhouse-connect)}"
 smallphone_dir="${SMALLPHONEAI_SMALLPHONE_DIR:-$(default_path smallphone-active)}"
 hermes_dir="${SMALLPHONEAI_HERMES_DIR:-$(default_path hermes)}"
@@ -1126,7 +1391,7 @@ fi
 if [ -n "$component_targets" ]; then
   log "本次仅处理指定组件：$component_targets"
 else
-  log "本次处理默认组件：openhouse-system、service-manager、cc-connect/openhouse-connect、SmallPhone、Hermes。"
+  log "本次处理默认组件：openhouse-system、service-manager、pi-agent、pi-web、cc-connect/openhouse-connect、SmallPhone、Hermes。"
 fi
 
 install_openhouse_system || warn "OpenHouse 主系统 CLI/主体名片部署未完成。"
@@ -1135,6 +1400,20 @@ validate_component_targets
 
 if should_run_component "service-manager"; then
   run_component "service-manager" "$service_manager_dir" "${SMALLPHONEAI_SERVICE_MANAGER_GIT_URL:-https://github.com/jiwuyou/service-manager.git}" "1" "service-manager"
+fi
+if should_run_component "pi-agent"; then
+  if ensure_termux_node_for_pi; then
+    run_component "pi-agent" "$pi_agent_dir" "${OPENHOUSE_PI_AGENT_GIT_URL:-}" "1" "pi-agent"
+  else
+    failures=$((failures + 1))
+  fi
+fi
+if should_run_component "pi-web"; then
+  if ensure_termux_node_for_pi; then
+    run_component "pi-web" "$pi_web_dir" "${OPENHOUSE_PI_WEB_GIT_URL:-}" "1" "pi-web"
+  else
+    failures=$((failures + 1))
+  fi
 fi
 if should_run_component "cc-connect"; then
   run_component "cc-connect/openhouse-connect" "$cc_connect_dir" "${SMALLPHONEAI_CC_CONNECT_GIT_URL:-https://github.com/jiwuyou/openhouse-connect-fresh.git}" "1" "openhouse-connect"

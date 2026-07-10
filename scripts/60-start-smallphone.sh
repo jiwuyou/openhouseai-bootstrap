@@ -9,10 +9,24 @@ warn() {
   printf '[SmallPhoneAI] WARN: %s\n' "$*" >&2
 }
 
+ensure_tmpdir() {
+  if [ -z "${TMPDIR:-}" ]; then
+    if [ -n "${PREFIX:-}" ] && [ -d "${PREFIX:-}/tmp" ]; then
+      TMPDIR="$PREFIX/tmp"
+    else
+      TMPDIR="${HOME:-.}/.tmp"
+    fi
+    export TMPDIR
+  fi
+  mkdir -p "$TMPDIR"
+}
+
 run_logged() {
   log "+ $*"
   "$@"
 }
+
+ensure_tmpdir
 
 probe_tcp() {
   local host="${1:-}"
@@ -39,6 +53,31 @@ is_termux() {
 
 is_current_ubuntu() {
   [ -f /etc/os-release ] && grep -qi '^ID=ubuntu' /etc/os-release
+}
+
+openhouse_pi_runtime() {
+  local runtime="${OPENHOUSE_PI_RUNTIME:-${SMALLPHONEAI_PI_RUNTIME:-termux}}"
+  runtime="$(printf '%s' "$runtime" | tr '[:upper:]' '[:lower:]')"
+  case "$runtime" in
+    ubuntu|proot|ubuntu-proot)
+      printf 'ubuntu'
+      ;;
+    *)
+      printf 'termux'
+      ;;
+  esac
+}
+
+should_start_in_ubuntu() {
+  case "${SMALLPHONEAI_START_IN_UBUNTU:-}" in
+    1|true|TRUE|True|yes|YES|Yes|on|ON|On)
+      return 0
+      ;;
+    0|false|FALSE|False|no|NO|No|off|OFF|Off)
+      return 1
+      ;;
+  esac
+  [ "$(openhouse_pi_runtime)" = "ubuntu" ]
 }
 
 termux_service_manager_config_path() {
@@ -131,8 +170,10 @@ resolve_termux_service_manager_token() {
   fi
 }
 
-if is_termux && [ "${SMALLPHONEAI_START_IN_UBUNTU:-1}" = "1" ]; then
+if is_termux && should_start_in_ubuntu; then
   if command -v proot-distro >/dev/null 2>&1 && proot-distro login ubuntu -- true >/dev/null 2>&1; then
+    ubuntu_runtime_home="${SMALLPHONEAI_UBUNTU_HOME:-${OPENHOUSEAI_UBUNTU_HOME:-/root}}"
+    ubuntu_repo_root="${SMALLPHONEAI_UBUNTU_COMPONENT_REPO_ROOT:-${OPENHOUSEAI_UBUNTU_COMPONENT_REPO_ROOT:-$ubuntu_runtime_home/smallphoneai-repos}}"
     ensure_termux_service_manager || exit 1
     termux_sm_token="$(resolve_termux_service_manager_token || true)"
     if [ -z "$termux_sm_token" ]; then
@@ -160,11 +201,16 @@ if is_termux && [ "${SMALLPHONEAI_START_IN_UBUNTU:-1}" = "1" ]; then
       SMALLPHONEAI_START_IN_UBUNTU=0 \
       SMALLPHONEAI_UBUNTU_RUNTIME_KEEPALIVE=1 \
       proot-distro login ubuntu -- env \
-        SMALLPHONEAI_COMPONENT_REPO_ROOT="${SMALLPHONEAI_COMPONENT_REPO_ROOT:-/root/smallphoneai-repos}" \
+        HOME="$ubuntu_runtime_home" \
+        SMALLPHONEAI_UBUNTU_HOME="$ubuntu_runtime_home" \
+        OPENHOUSEAI_UBUNTU_HOME="$ubuntu_runtime_home" \
+        SMALLPHONEAI_COMPONENT_REPO_ROOT="${SMALLPHONEAI_COMPONENT_REPO_ROOT:-$ubuntu_repo_root}" \
         SMALLPHONEAI_ALLOW_DEV_COMPONENT_PATHS="${SMALLPHONEAI_ALLOW_DEV_COMPONENT_PATHS:-}" \
         SMALLPHONEAI_SERVICE_MANAGER_DIR="${SMALLPHONEAI_SERVICE_MANAGER_DIR:-}" \
         SMALLPHONEAI_CC_CONNECT_DIR="${SMALLPHONEAI_CC_CONNECT_DIR:-}" \
         SMALLPHONEAI_SMALLPHONE_DIR="${SMALLPHONEAI_SMALLPHONE_DIR:-}" \
+        OPENHOUSE_PI_AGENT_DIR="${OPENHOUSE_PI_AGENT_DIR:-${SMALLPHONEAI_PI_AGENT_DIR:-}}" \
+        OPENHOUSE_PI_WEB_DIR="${OPENHOUSE_PI_WEB_DIR:-${SMALLPHONEAI_PI_WEB_DIR:-}}" \
         SMALLPHONEAI_SERVICE_MANAGER_BIND="${SMALLPHONEAI_SERVICE_MANAGER_BIND:-127.0.0.1:20087}" \
         SMALLPHONEAI_CC_CONNECT_DISABLED="${SMALLPHONEAI_CC_CONNECT_DISABLED:-}" \
         SMALLPHONEAI_DISABLE_CC_CONNECT="${SMALLPHONEAI_DISABLE_CC_CONNECT:-}" \
@@ -173,8 +219,13 @@ if is_termux && [ "${SMALLPHONEAI_START_IN_UBUNTU:-1}" = "1" ]; then
         SMALLPHONEAI_CC_CONNECT_MANAGEMENT_PORT="${SMALLPHONEAI_CC_CONNECT_MANAGEMENT_PORT:-}" \
         SMALLPHONEAI_SMALLPHONE_CORE_URL="${SMALLPHONEAI_SMALLPHONE_CORE_URL:-}" \
         SMALLPHONEAI_SMALLPHONE_URL="${SMALLPHONEAI_SMALLPHONE_URL:-}" \
+        OPENHOUSE_PI_WEB_URL="${OPENHOUSE_PI_WEB_URL:-${PI_WEB_URL:-}}" \
+        PI_WEB_URL="${PI_WEB_URL:-}" \
+        SMALLPHONEAI_START_TARGETS="${SMALLPHONEAI_START_TARGETS:-}" \
         SMALLPHONEAI_START_READY_TIMEOUT="${SMALLPHONEAI_START_READY_TIMEOUT:-}" \
         SMALLPHONEAI_UBUNTU_RUNTIME_KEEPALIVE=1 \
+        OPENHOUSE_PI_RUNTIME="${OPENHOUSE_PI_RUNTIME:-${SMALLPHONEAI_PI_RUNTIME:-termux}}" \
+        SMALLPHONEAI_PI_RUNTIME="${SMALLPHONEAI_PI_RUNTIME:-${OPENHOUSE_PI_RUNTIME:-termux}}" \
         SMALLPHONEAI_REQUIRE_EXTERNAL_SERVICE_MANAGER=1 \
         SMALLPHONEAI_SERVICE_MANAGER_CONFIG_PATH="$(termux_service_manager_config_path)" \
         SERVICE_MANAGER_URL="${SERVICE_MANAGER_URL:-http://${SMALLPHONEAI_SERVICE_MANAGER_BIND:-127.0.0.1:20087}}" \
@@ -199,6 +250,7 @@ if is_termux && [ "${SMALLPHONEAI_START_IN_UBUNTU:-1}" = "1" ]; then
     cc_probe_label="bridge=${cc_bridge_host}:${cc_bridge_port}, management=${cc_bridge_host}:${cc_management_port}"
     core_probe_url="${SMALLPHONEAI_SMALLPHONE_CORE_URL:-http://127.0.0.1:22000/}"
     phone_probe_url="${SMALLPHONEAI_SMALLPHONE_URL:-http://127.0.0.1:22082/}"
+    pi_web_probe_url="${OPENHOUSE_PI_WEB_URL:-${PI_WEB_URL:-http://127.0.0.1:30141/}}"
     cc_disabled=0
     case "${SMALLPHONEAI_CC_CONNECT_DISABLED:-${SMALLPHONEAI_DISABLE_CC_CONNECT:-}}" in
       1|true|TRUE|True|yes|YES|Yes|on|ON|On)
@@ -206,12 +258,15 @@ if is_termux && [ "${SMALLPHONEAI_START_IN_UBUNTU:-1}" = "1" ]; then
         ;;
     esac
 
-    log "等待 Ubuntu runtime supervisor 就绪（最长 ${timeout}s）。"
+    log "等待 Ubuntu runtime supervisor 达到 pi 主线核心就绪条件（最长 ${timeout}s）。"
     waited=0
     while [ "$waited" -le "$timeout" ]; do
       missing=""
       if ! command -v curl >/dev/null 2>&1 || ! curl -fsS --max-time 2 "$sm_probe_url/api/v1/health" >/dev/null 2>&1; then
         missing="${missing:+$missing, }service-manager($sm_probe_url)"
+      fi
+      if ! command -v curl >/dev/null 2>&1 || ! curl -fsS --max-time 2 "$pi_web_probe_url" >/dev/null 2>&1; then
+        missing="${missing:+$missing, }pi-web($pi_web_probe_url)"
       fi
       if ! command -v curl >/dev/null 2>&1 || ! curl -fsS --max-time 2 "$phone_probe_url" >/dev/null 2>&1; then
         missing="${missing:+$missing, }SmallPhone($phone_probe_url)"
@@ -219,12 +274,10 @@ if is_termux && [ "${SMALLPHONEAI_START_IN_UBUNTU:-1}" = "1" ]; then
       if ! command -v curl >/dev/null 2>&1 || ! curl -fsS --max-time 2 "$core_probe_url" >/dev/null 2>&1; then
         missing="${missing:+$missing, }SmallPhone core($core_probe_url)"
       fi
-      if [ "$cc_disabled" != "1" ] && { ! probe_tcp "$cc_bridge_host" "$cc_bridge_port" || ! probe_tcp "$cc_bridge_host" "$cc_management_port"; }; then
-        missing="${missing:+$missing, }cc-connect($cc_probe_label)"
-      fi
       if [ -z "$missing" ]; then
         log "Ubuntu runtime supervisor 已就绪。"
-        log "入口：service-manager=$sm_probe_url, SmallPhone=$phone_probe_url, SmallPhone core=$core_probe_url, cc-connect=$cc_probe_label"
+        log "入口：service-manager=$sm_probe_url, pi-web=$pi_web_probe_url, SmallPhone(兼容)=$phone_probe_url, SmallPhone core(兼容)=$core_probe_url, cc-connect=$cc_probe_label"
+        log "cc-connect/openhouse-connect 为可修复的可选服务，不阻塞首次进入 pi-agent。"
         exit 0
       fi
       if [ "$waited" -eq 0 ] || [ $((waited % 10)) -eq 0 ]; then
@@ -234,7 +287,7 @@ if is_termux && [ "${SMALLPHONEAI_START_IN_UBUNTU:-1}" = "1" ]; then
       waited=$((waited + 2))
     done
 
-    warn "Ubuntu runtime supervisor 未在 ${timeout}s 内完全就绪。日志：$runtime_log"
+    warn "Ubuntu runtime supervisor 未在 ${timeout}s 内达到 pi 主线就绪条件。日志：$runtime_log"
     if [ -f "$runtime_log" ]; then
       tail -n 120 "$runtime_log" >&2 || true
     fi
@@ -243,7 +296,11 @@ if is_termux && [ "${SMALLPHONEAI_START_IN_UBUNTU:-1}" = "1" ]; then
   warn "Ubuntu 尚不可用，将在当前 Termux 环境尝试启动。"
 fi
 
-repo_root="${SMALLPHONEAI_COMPONENT_REPO_ROOT:-/root/smallphoneai-repos}"
+if is_termux; then
+  repo_root="${SMALLPHONEAI_COMPONENT_REPO_ROOT:-$HOME/smallphoneai-repos}"
+else
+  repo_root="${SMALLPHONEAI_COMPONENT_REPO_ROOT:-${SMALLPHONEAI_UBUNTU_COMPONENT_REPO_ROOT:-${OPENHOUSEAI_UBUNTU_COMPONENT_REPO_ROOT:-$HOME/smallphoneai-repos}}}"
+fi
 allow_dev_component_paths() {
   case "${SMALLPHONEAI_ALLOW_DEV_COMPONENT_PATHS:-0}" in
     1|true|TRUE|True|yes|YES|Yes|on|ON|On)
@@ -311,6 +368,8 @@ component_dir_from_env() {
 service_manager_dir="$(component_dir_from_env "${SMALLPHONEAI_SERVICE_MANAGER_DIR:-}" service-manager /root/projects/service-manager)"
 cc_connect_dir="$(component_dir_from_env "${SMALLPHONEAI_CC_CONNECT_DIR:-}" openhouse-connect /root/openhouse-connect-fresh /root/cc-connect-fresh)"
 smallphone_dir="$(component_dir_from_env "${SMALLPHONEAI_SMALLPHONE_DIR:-}" smallphone-active /root/projects/smallphone/smallphone-active)"
+pi_agent_dir="$(component_dir_from_env "${OPENHOUSE_PI_AGENT_DIR:-${SMALLPHONEAI_PI_AGENT_DIR:-}}" pi-agent /root/projects/pi)"
+pi_web_dir="$(component_dir_from_env "${OPENHOUSE_PI_WEB_DIR:-${SMALLPHONEAI_PI_WEB_DIR:-}}" pi-web /root/projects/pi-web)"
 bind="${SMALLPHONEAI_SERVICE_MANAGER_BIND:-127.0.0.1:20087}"
 sm_url="${SERVICE_MANAGER_URL:-http://$bind}"
 cc_host="${SMALLPHONEAI_CC_CONNECT_HOST:-127.0.0.1}"
@@ -319,6 +378,7 @@ cc_management_port="${SMALLPHONEAI_CC_CONNECT_MANAGEMENT_PORT:-21020}"
 cc_url="bridge=${cc_host}:${cc_bridge_port}, management=${cc_host}:${cc_management_port}"
 smallphone_core_url="${SMALLPHONEAI_SMALLPHONE_CORE_URL:-http://127.0.0.1:22000/}"
 smallphone_url="${SMALLPHONEAI_SMALLPHONE_URL:-http://127.0.0.1:22082/}"
+pi_web_url="${OPENHOUSE_PI_WEB_URL:-${PI_WEB_URL:-http://127.0.0.1:30141/}}"
 log_dir="${SMALLPHONEAI_LOG_DIR:-$HOME/.smallphoneai/logs}"
 
 export PATH="$HOME/.local/bin:$HOME/.local/node/bin:$HOME/.npm-global/bin:$PATH"
@@ -385,6 +445,53 @@ is_truthy() {
   esac
 }
 
+normalize_start_target() {
+  case "${1:-}" in
+    pi|pi-agent)
+      printf 'pi-agent'
+      ;;
+    web|pi-web)
+      printf 'pi-web'
+      ;;
+    smallphone|phone)
+      printf 'smallphone'
+      ;;
+    smallphone-core|core)
+      printf 'smallphone-core'
+      ;;
+    cc|cc-connect|openhouse-connect)
+      printf 'cc-connect'
+      ;;
+    *)
+      printf '%s' "${1:-}"
+      ;;
+  esac
+}
+
+start_target_requested() {
+  local target="$1"
+  local rest item wanted
+  [ -n "${SMALLPHONEAI_START_TARGETS:-}" ] || return 0
+
+  rest="${SMALLPHONEAI_START_TARGETS:-}"
+  while [ -n "$rest" ]; do
+    case "$rest" in
+      *,*)
+        item="${rest%%,*}"
+        rest="${rest#*,}"
+        ;;
+      *)
+        item="$rest"
+        rest=""
+        ;;
+    esac
+    wanted="$(normalize_start_target "$item")"
+    [ "$wanted" = "$target" ] && return 0
+  done
+
+  return 1
+}
+
 probe_url() {
   local url="$1"
   curl -fsS --max-time 2 "$url" >/dev/null 2>&1
@@ -405,14 +512,14 @@ is_final_readiness_ready() {
   if ! is_service_manager_ready; then
     append_readiness_missing "service-manager($sm_url)"
   fi
-  if ! probe_url "$smallphone_url"; then
+  if start_target_requested "pi-web" && ! probe_url "$pi_web_url"; then
+    append_readiness_missing "pi-web($pi_web_url)"
+  fi
+  if start_target_requested "smallphone" && ! probe_url "$smallphone_url"; then
     append_readiness_missing "SmallPhone($smallphone_url)"
   fi
-  if ! probe_url "$smallphone_core_url"; then
+  if start_target_requested "smallphone-core" && ! probe_url "$smallphone_core_url"; then
     append_readiness_missing "SmallPhone core($smallphone_core_url)"
-  fi
-  if [ "$cc_connect_disabled" != "1" ] && { ! probe_tcp "$cc_host" "$cc_bridge_port" || ! probe_tcp "$cc_host" "$cc_management_port"; }; then
-    append_readiness_missing "cc-connect($cc_url)"
   fi
 
   [ -z "$readiness_missing" ]
@@ -430,15 +537,15 @@ wait_for_final_readiness() {
       ;;
   esac
 
-  log "等待 SmallPhone 运行栈最终就绪（最长 ${timeout}s）。"
+  log "等待 pi 主线运行栈最终就绪（最长 ${timeout}s）。"
   while true; do
     if is_final_readiness_ready; then
-      log "SmallPhone 运行栈已就绪。"
+      log "pi 主线运行栈已就绪。"
       return 0
     fi
 
     if [ "$waited" -ge "$timeout" ]; then
-      warn "SmallPhone 运行栈未在 ${timeout}s 内就绪：$readiness_missing"
+      warn "pi 主线运行栈未在 ${timeout}s 内就绪：$readiness_missing"
       return 1
     fi
 
@@ -500,6 +607,30 @@ if ! is_service_manager_ready; then
   exit 1
 fi
 
+resolve_start_service_manager_token() {
+  local token
+  token="${SERVICE_MANAGER_TOKEN:-${SMALLPHONE_SERVICE_MANAGER_TOKEN:-}}"
+  if [ -n "$token" ]; then
+    printf '%s\n' "$token"
+    return 0
+  fi
+  if is_termux; then
+    resolve_termux_service_manager_token || true
+    return 0
+  fi
+  if [ -n "${service_manager_bin:-}" ]; then
+    "$service_manager_bin" token show 2>/dev/null | tr -d '\r\n' || true
+  elif command -v service-manager >/dev/null 2>&1; then
+    service-manager token show 2>/dev/null | tr -d '\r\n' || true
+  fi
+}
+
+sm_token="$(resolve_start_service_manager_token || true)"
+if [ -z "$sm_token" ]; then
+  warn "无法获取 service-manager token，无法启动 group:local-stack。"
+  exit 1
+fi
+
 run_register_if_present() {
   local name="$1"
   local dir="$2"
@@ -507,14 +638,20 @@ run_register_if_present() {
   if [ -f "$path" ]; then
     chmod +x "$path"
     log "$name: 刷新 service-manager 注册。"
-    (cd "$dir" && run_logged "./scripts/register-service.sh") || warn "$name: register-service.sh 执行失败，继续尝试启动已注册服务。"
+    (cd "$dir" && run_logged env \
+      SERVICE_MANAGER_URL="$sm_url" \
+      SERVICE_MANAGER_TOKEN="$sm_token" \
+      SMALLPHONE_SERVICE_MANAGER_TOKEN="${SMALLPHONE_SERVICE_MANAGER_TOKEN:-$sm_token}" \
+      bash "./scripts/register-service.sh") || warn "$name: register-service.sh 执行失败，继续尝试启动已注册服务。"
   else
     warn "$name: 缺少注册入口，跳过：$path"
   fi
 }
 
-run_register_if_present "cc-connect/openhouse-connect" "$cc_connect_dir"
-run_register_if_present "SmallPhone" "$smallphone_dir"
+start_target_requested "cc-connect" && run_register_if_present "cc-connect/openhouse-connect" "$cc_connect_dir"
+start_target_requested "smallphone" && run_register_if_present "SmallPhone" "$smallphone_dir"
+start_target_requested "pi-agent" && run_register_if_present "pi-agent" "$pi_agent_dir"
+start_target_requested "pi-web" && run_register_if_present "pi-web" "$pi_web_dir"
 
 if ! command -v curl >/dev/null 2>&1; then
   warn "缺少 curl，无法调用 service-manager 启动 local-stack。"
@@ -524,16 +661,6 @@ fi
 cc_connect_disabled=0
 if is_truthy "${SMALLPHONEAI_CC_CONNECT_DISABLED:-}" || is_truthy "${SMALLPHONEAI_DISABLE_CC_CONNECT:-}"; then
   cc_connect_disabled=1
-fi
-
-sm_token="${SERVICE_MANAGER_TOKEN:-${SMALLPHONE_SERVICE_MANAGER_TOKEN:-}}"
-if [ -z "$sm_token" ]; then
-  sm_token="$(service-manager token show 2>/dev/null | tr -d '\r\n' || true)"
-fi
-
-if [ -z "$sm_token" ]; then
-  warn "无法获取 service-manager token，无法启动 group:local-stack。"
-  exit 1
 fi
 
 work_dir="$(mktemp -d "${TMPDIR:-/tmp}/smallphoneai-start.XXXXXX")"
@@ -548,12 +675,29 @@ trap cleanup EXIT INT HUP TERM
 curl_cfg="$work_dir/curl.cfg"
 printf 'header = "Authorization: Bearer %s"\n' "$sm_token" > "$curl_cfg"
 
-log "正在通过 service-manager 启动 group:local-stack。"
-if curl -q -fsS --max-time 10 -X POST -K "$curl_cfg" "$sm_url/api/v1/groups/local-stack/start" >/dev/null; then
-  log "SmallPhone 运行栈启动请求已提交。"
+start_service_if_present() {
+  local service_id="$1"
+  if curl -q -fsS --max-time 10 -X POST -K "$curl_cfg" "$sm_url/api/v1/services/$service_id/start" >/dev/null 2>&1; then
+    log "service-manager: 已请求启动 $service_id。"
+  else
+    warn "service-manager: 无法单独启动 $service_id，继续等待核心状态。"
+  fi
+}
+
+if [ -n "${SMALLPHONEAI_START_TARGETS:-}" ]; then
+  log "正在通过 service-manager 启动指定服务：${SMALLPHONEAI_START_TARGETS}"
+  start_target_requested "pi-agent" && start_service_if_present "pi-agent"
+  start_target_requested "pi-web" && start_service_if_present "pi-web"
+  start_target_requested "smallphone-core" && start_service_if_present "smallphone-core"
+  start_target_requested "smallphone" && start_service_if_present "smallphone-frontend-beta"
+elif curl -q -fsS --max-time 10 -X POST -K "$curl_cfg" "$sm_url/api/v1/groups/local-stack/start" >/dev/null; then
+  log "pi 主线运行栈启动请求已提交。"
 else
-  warn "group:local-stack 启动失败；请确认组件已注册。"
-  exit 1
+  warn "group:local-stack 启动失败；将单独尝试启动 pi 主线核心服务。"
+  start_service_if_present "pi-agent"
+  start_service_if_present "pi-web"
+  start_service_if_present "smallphone-core"
+  start_service_if_present "smallphone-frontend-beta"
 fi
 
 if ! wait_for_final_readiness; then
@@ -561,9 +705,9 @@ if ! wait_for_final_readiness; then
 fi
 
 if [ "$cc_connect_disabled" = "1" ]; then
-  log "入口：service-manager=$sm_url, SmallPhone=$smallphone_url, SmallPhone core=$smallphone_core_url, cc-connect=disabled"
+  log "入口：service-manager=$sm_url, pi-web=$pi_web_url, SmallPhone(兼容)=$smallphone_url, SmallPhone core(兼容)=$smallphone_core_url, cc-connect=disabled"
 else
-  log "入口：service-manager=$sm_url, SmallPhone=$smallphone_url, SmallPhone core=$smallphone_core_url, cc-connect=$cc_url"
+  log "入口：service-manager=$sm_url, pi-web=$pi_web_url, SmallPhone(兼容)=$smallphone_url, SmallPhone core(兼容)=$smallphone_core_url, cc-connect=$cc_url"
 fi
 
 if [ "${SMALLPHONEAI_UBUNTU_RUNTIME_KEEPALIVE:-0}" = "1" ]; then

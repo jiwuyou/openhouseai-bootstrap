@@ -21,6 +21,7 @@
   "runtimePayloads": {
     "firstRunSource": "apk_bundled",
     "networkRole": "optional_update_only",
+    "description": "APK 内置运行组件包；pi-agent 和 pi-web 默认解包到 Termux native 并使用 Termux Node/npm 运行，Ubuntu 仅作为 AI 工作台和显式 fallback。",
     "apkAssetRoot": "openhouse/product-payloads",
     "extractedRoot": "$HOME/.smallphoneai-bootstrap/apk-assets/openhouse/product-payloads",
     "installRoot": "$HOME/smallphoneai-repos",
@@ -45,6 +46,18 @@
         "targetDir": "$HOME/smallphoneai-repos/smallphone-active"
       },
       {
+        "id": "pi-agent",
+        "title": "Pi Agent runtime",
+        "apkAssetPath": "openhouse/product-payloads/pi-agent.tar",
+        "targetDir": "$HOME/smallphoneai-repos/pi-agent"
+      },
+      {
+        "id": "pi-web",
+        "title": "Pi Web",
+        "apkAssetPath": "openhouse/product-payloads/pi-web.tar",
+        "targetDir": "$HOME/smallphoneai-repos/pi-web"
+      },
+      {
         "id": "hermes",
         "title": "Hermes Agent + WebUI",
         "apkAssetPath": "openhouse/product-payloads/hermes.tgz",
@@ -55,17 +68,17 @@
   "stageFlow": [
     {
       "title": "准备手机环境",
-      "description": "准备 Termux、Ubuntu、文档路径和基础依赖。",
-      "stages": ["env_check", "prepare", "termux_packages", "install_ubuntu", "sync_official_docs", "ubuntu_packages"]
+      "description": "准备 Termux、Termux Node/npm，先建立 service-manager + pi-agent/pi-web 常驻入口，再继续准备 Ubuntu、文档路径和基础依赖。",
+      "stages": ["env_check", "prepare", "termux_packages", "termux_node", "runtime_components", "start", "install_ubuntu", "sync_official_docs", "ubuntu_packages"]
     },
     {
       "title": "安装 Agent CLI",
-      "description": "安装或检查 OpenCode、Codex、Claude Code 和 Reasonix。",
+      "description": "在 Ubuntu AI 工作台层安装或检查 OpenCode、Codex、Claude Code 和 Reasonix。",
       "stages": ["entry_ubuntu", "install_opencode", "install_codex", "install_claude_code", "install_reasonix"]
     },
     {
       "title": "安装 SmallPhone 运行组件",
-      "description": "从 APK-bundled payloads 安装 service-manager、cc-connect/openhouse-connect、SmallPhone，并调用各自 install/check/register-service 入口。",
+      "description": "继续从 APK-bundled payloads 安装并注册兼容/AI 工作台组件；service-manager 与 pi-agent/pi-web 已在 Termux Node 后优先完成。",
       "stages": ["runtime_components", "install_hermes"]
     },
     {
@@ -85,7 +98,7 @@
           "id": "install",
           "type": "button",
           "label": "安装 SmallPhoneAI",
-          "description": "完整准备环境、安装 Agent CLI、安装运行组件、启动 SmallPhone，并输出最终健康状态。",
+          "description": "一键完整准备 Termux 常驻层，先启动 Pi Agent/pi-web，再继续 Ubuntu AI 工作台层、兼容组件和最终健康检查；内部分阶段固定执行。",
           "action": {
             "type": "bootstrap",
             "args": ["install"],
@@ -195,6 +208,12 @@
       "action": { "type": "bootstrap", "args": ["termux-packages"] }
     },
     {
+      "id": "termux_node",
+      "title": "安装 Termux Node/npm",
+      "description": "使用 Termux pkg/apt 优先安装 nodejs-lts、npm 和 native build 依赖，失败才 fallback 到 nodejs；最终验证 Node.js major >= 24。Ubuntu 也以 Node.js 24 LTS 为目标，但由 Ubuntu 阶段使用自己的安装来源；不下载 nodejs.org Linux/glibc tarball。",
+      "action": { "type": "bootstrap", "args": ["termux-node"] }
+    },
+    {
       "id": "install_ubuntu",
       "title": "安装 Ubuntu rootfs",
       "description": "通过 proot-distro 安装可重复进入的 Ubuntu rootfs。",
@@ -245,7 +264,7 @@
     {
       "id": "runtime_components",
       "title": "安装运行组件",
-      "description": "从 APK-bundled payloads 安装、检查并注册 service-manager、cc-connect/openhouse-connect、SmallPhone。",
+      "description": "默认先在 Termux native 确保 service-manager，再安装、检查并注册 pi-agent/pi-web；Ubuntu 仅用于 AI 工作台/显式 fallback 和后置兼容组件。",
       "action": { "type": "bootstrap", "args": ["components"] }
     },
     {

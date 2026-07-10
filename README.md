@@ -6,10 +6,12 @@ runtime components, and exposes machine-readable hooks for the app shell.
 
 The intended runtime split is:
 
-- Termux native: installer, `service-manager` control plane, Ubuntu/proot
-  launcher, bridge, status, and recovery fallback.
-- Ubuntu/proot: business services and agent runtimes managed by the native
-  `service-manager` through `proot-distro` wrappers/providers.
+- Termux native: installer, `service-manager` control plane, `openhouse-system`,
+  Termux Node/npm, and long-running `pi-agent`/`pi-web`.
+- Ubuntu/proot: fixed AI workbench and Linux compatibility layer, including
+  Ubuntu Node.js and heavyweight agent tools. It is installed by the one-click
+  path, but pi/pi-web do not depend on Ubuntu unless
+  `OPENHOUSE_PI_RUNTIME=ubuntu` or `SMALLPHONEAI_PI_RUNTIME=ubuntu` is set.
 
 ## Commands
 
@@ -30,6 +32,7 @@ Supporting stages are still available:
 bash bootstrap.sh env-check
 bash bootstrap.sh prepare
 bash bootstrap.sh termux-packages
+bash bootstrap.sh termux-node
 bash bootstrap.sh ubuntu
 bash bootstrap.sh sync-docs
 bash bootstrap.sh ubuntu-packages
@@ -43,17 +46,37 @@ bash bootstrap.sh reasonix
 `install`/`full` is idempotent and runs:
 
 ```text
-env-check -> prepare -> termux-packages -> ubuntu -> sync-docs ->
-ubuntu-packages -> entry-ubuntu -> opencode -> codex -> claude-code ->
-reasonix -> components -> start -> status
+env-check -> prepare -> termux-packages -> termux-node ->
+components(service-manager,pi-agent,pi-web) -> start(pi-agent,pi-web) ->
+ubuntu -> sync-docs -> ubuntu-packages -> entry-ubuntu ->
+opencode -> codex -> claude-code -> reasonix ->
+components(cc-connect,smallphone) -> hermes -> registry-sync -> start -> status
 ```
 
+`install`/`full` is still one click from the user perspective. The stages above
+are fixed internal checkpoints for logs, retry, and AI diagnosis; users do not
+need to click through them one by one.
+
+`termux-node` targets Node.js 24 LTS on Termux: it tries Termux `nodejs-lts`
+first, falls back to `nodejs` only if needed, and then verifies `node` major is
+at least 24. Ubuntu also targets Node.js 24 LTS, but the Ubuntu stage uses its
+own package/source path. The Termux stage configures `$HOME/.npm-global` and
+PATH, intentionally avoids nodejs.org Linux/glibc tarballs, and this first
+migration uses npm rather than pnpm.
+
 `components` installs `service-manager` in outer Termux first, using
-`$HOME/.config/openhouseai/service-manager/config.json`, then enters
-Ubuntu/proot only for business component install/check/register work. It
-delegates child repo behavior to:
+`$HOME/.config/openhouseai/service-manager/config.json`. In the full install,
+the first `components` pass installs/checks/registers `pi-agent`, then
+installs/checks/registers `pi-web`, before Ubuntu is prepared. A later
+`components` pass handles compatibility/AI-workbench services after Ubuntu is
+ready. It enters Ubuntu/proot only for those compatibility components, or for
+pi fallback when `OPENHOUSE_PI_RUNTIME=ubuntu` or
+`SMALLPHONEAI_PI_RUNTIME=ubuntu` is set.
+It delegates child repo behavior to:
 
 - `service-manager`
+- `pi-agent`
+- `pi-web`
 - `cc-connect` / `openhouse-connect`
 - `SmallPhone`
 - `smallphone-likegirl` control test, through the SmallPhone standalone app
@@ -64,6 +87,8 @@ The required APK asset archives are:
 | Component | APK asset path | Runtime target |
 | --- | --- | --- |
 | service-manager | `openhouse/product-payloads/service-manager.tar` | Termux `$HOME/smallphoneai-repos/service-manager`, installed to `$PREFIX/bin/service-manager` |
+| pi-agent | `openhouse/product-payloads/pi-agent.tar` | Termux `$HOME/smallphoneai-repos/pi-agent`, registered as a Termux native long-running service |
+| pi-web | `openhouse/product-payloads/pi-web.tar` | Termux `$HOME/smallphoneai-repos/pi-web`, registered as a Termux native long-running service |
 | cc-connect/openhouse-connect | `openhouse/product-payloads/openhouse-connect.tar` | `$HOME/smallphoneai-repos/openhouse-connect` |
 | SmallPhone | `openhouse/product-payloads/smallphone.tar` | `$HOME/smallphoneai-repos/smallphone-active` |
 
@@ -113,7 +138,9 @@ Subject cards describe what exists in the OpenHouse system for humans and AI:
 title, kind, summary, `serviceRefs`, entries, locations, AI-facing notes, and
 optional `checks.afterServiceOk`. `serviceRefs` may be strings for legacy cards,
 or objects such as `{ "id": "pi-web", "runtime": "ubuntu", "manager":
-"service-manager" }`. They must not duplicate service commands; service
+"service-manager", "user": "root", "home": "/root", "workingDirectory":
+"$HOME/app", "command": "npm start" }`. These command fields are declarative
+metadata for humans, AI, and future non-root Ubuntu service placement; service
 lifecycle remains owned by `service-manager`.
 
 When troubleshooting a specific app or subject:
