@@ -75,8 +75,8 @@ else
   selected_mirror=""
   best_time=""
   candidates="
-https://mirrors.ustc.edu.cn/ubuntu-ports
 https://mirrors.tuna.tsinghua.edu.cn/ubuntu-ports
+https://mirrors.ustc.edu.cn/ubuntu-ports
 https://mirror.nju.edu.cn/ubuntu-ports
 http://ports.ubuntu.com/ubuntu-ports
 "

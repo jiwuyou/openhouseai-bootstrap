@@ -44,8 +44,8 @@ configure_termux_main_repo() {
 
 select_fastest_termux_main_repo() {
   local candidates="
-https://packages-cf.termux.dev/apt/termux-main
 https://mirrors.tuna.tsinghua.edu.cn/termux/apt/termux-main
+https://packages-cf.termux.dev/apt/termux-main
 https://mirrors.ustc.edu.cn/termux/apt/termux-main
 https://mirror.sunred.org/termux/termux-main
 "

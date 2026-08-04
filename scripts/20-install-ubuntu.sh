@@ -71,8 +71,8 @@ ubuntu_rootfs_candidates() {
   fi
 
   cat <<'EOF'
-https://mirrors.ustc.edu.cn/ubuntu-cloud-images/noble/current/noble-server-cloudimg-arm64-root.tar.xz
 https://mirrors.tuna.tsinghua.edu.cn/ubuntu-cloud-images/noble/current/noble-server-cloudimg-arm64-root.tar.xz
+https://mirrors.ustc.edu.cn/ubuntu-cloud-images/noble/current/noble-server-cloudimg-arm64-root.tar.xz
 https://cloud-images.ubuntu.com/noble/current/noble-server-cloudimg-arm64-root.tar.xz
 https://cloud-images.ubuntu.com/jammy/current/jammy-server-cloudimg-arm64-root.tar.xz
 EOF
